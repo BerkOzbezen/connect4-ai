@@ -1,0 +1,11 @@
+# PyTorch: CUDA 13.0 build, installed separately with:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu130
+# (nvidia-smi -> driver 617.42, CUDA UMD 13.4 -> cu130 wheel is compatible)
+torch
+
+numpy
+pandas
+matplotlib
+pyyaml
+tqdm
+pytest
