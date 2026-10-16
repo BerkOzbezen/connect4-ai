@@ -5,3 +5,4 @@ runs/
 *.pt
 *.exe
 *.o
+third_party/bin/

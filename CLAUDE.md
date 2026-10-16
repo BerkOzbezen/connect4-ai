@@ -112,7 +112,7 @@ connect4-ai/
 
 ## Milestone durumu
 - [x] M1: Oyun motoru (bitboard) + testler
-- [ ] M2: Solver entegrasyonu + solver etiketli test seti
+- [x] M2: Solver entegrasyonu + solver etiketli test seti
 - [ ] M3: Baseline'lar (random, heuristic, minimax) + turnuva + Elo + OMR değerlendirmesi
 - [ ] M4: TD self-play ajanı + öğrenme eğrisi
 - [ ] M5: AlphaZero-lite (MCTS + ağ) + eğitim

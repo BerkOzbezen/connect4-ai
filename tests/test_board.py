@@ -156,6 +156,19 @@ def test_mirror_twice_is_identity():
     assert mirrored_twice.moves == board.moves
 
 
+def test_full_board_draw():
+    # A known 42-move sequence (found by random search, verified to contain
+    # no four-in-a-row for either player) that fills the board exactly.
+    moves = [5, 0, 2, 3, 0, 2, 6, 0, 3, 5, 4, 6, 5, 0, 6, 6, 4, 3, 3, 6, 1,
+              0, 0, 2, 2, 4, 5, 4, 1, 3, 4, 3, 4, 6, 5, 5, 2, 2, 1, 1, 1, 1]
+    assert len(moves) == WIDTH * HEIGHT
+    board = Board.from_moves(moves)
+    assert board.num_moves == WIDTH * HEIGHT
+    assert not board.legal_moves()
+    assert board.is_terminal()
+    assert board.result() == 0
+
+
 def test_mirror_flips_columns():
     board = Board.from_moves([0, 0, 1])
     mirrored = board.mirror()

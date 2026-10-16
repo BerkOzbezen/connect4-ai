@@ -1,0 +1,3 @@
+[submodule "third_party/connect4"]
+	path = third_party/connect4
+	url = https://github.com/PascalPons/connect4
