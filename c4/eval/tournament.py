@@ -1,0 +1,98 @@
+"""Agent-vs-agent games and round-robin matches."""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+from typing import Optional
+
+from c4.agents.base import Agent
+from c4.board import WIDTH, Board
+
+
+@dataclass
+class GameResult:
+    first_player: str  # name of the agent that moved first
+    second_player: str
+    winner: Optional[str]  # name of the winning agent, or None for a draw
+    num_moves: int
+    opening: tuple  # 0-based columns played before either agent moved
+
+
+def play_game(agent1: Agent, agent2: Agent, opening: Optional[list[int]] = None) -> GameResult:
+    """Play one game: ``agent1`` moves first. ``opening`` (0-based columns,
+    if given) is applied before either agent is asked to move."""
+    opening = list(opening or [])
+    board = Board.empty()
+    for col in opening:
+        board = board.play(col)
+
+    agents = {1: agent1, 2: agent2}
+    while not board.is_terminal():
+        mover = agents[board.current_player]
+        board = board.play(mover.select_move(board))
+
+    result = board.result()  # perspective of the player to move (loser or drawer)
+    if result == 0:
+        winner = None
+    else:
+        winner_slot = 2 if board.current_player == 1 else 1
+        winner = agents[winner_slot].name
+
+    return GameResult(
+        first_player=agent1.name,
+        second_player=agent2.name,
+        winner=winner,
+        num_moves=board.num_moves,
+        opening=tuple(opening),
+    )
+
+
+def play_match(agent1: Agent, agent2: Agent, n_games: int, seed: int = 0) -> list[GameResult]:
+    """Play a match of ``n_games`` games total between ``agent1`` and
+    ``agent2``.
+
+    To avoid deterministic agents replaying the identical game, each game
+    starts from a random 2-move opening; every opening is played exactly
+    twice, with colors swapped (so both agents move first equally often).
+    """
+    rng = random.Random(seed)
+    results: list[GameResult] = []
+    n_pairs = (n_games + 1) // 2
+    for _ in range(n_pairs):
+        opening = [rng.randrange(WIDTH), rng.randrange(WIDTH)]
+        results.append(play_game(agent1, agent2, opening))
+        results.append(play_game(agent2, agent1, opening))
+    return results[:n_games]
+
+
+def vs_solver(agent: Agent, solver_agent: Agent, n: int) -> dict:
+    """Play ``agent`` against ``solver_agent`` from the empty board (no
+    opening), ``n`` games as the first player and ``n`` as the second.
+
+    Theoretically: a perfect first player wins Connect Four, so a perfect
+    agent should never lose as player 1; a perfect agent can never beat a
+    perfect solver as player 2 either (it should always draw-or-lose
+    exactly as the solver forces).
+    """
+    stats = {
+        "as_first": {"win": 0, "draw": 0, "loss": 0},
+        "as_second": {"win": 0, "draw": 0, "loss": 0},
+    }
+    for _ in range(n):
+        r = play_game(agent, solver_agent)
+        if r.winner is None:
+            stats["as_first"]["draw"] += 1
+        elif r.winner == agent.name:
+            stats["as_first"]["win"] += 1
+        else:
+            stats["as_first"]["loss"] += 1
+    for _ in range(n):
+        r = play_game(solver_agent, agent)
+        if r.winner is None:
+            stats["as_second"]["draw"] += 1
+        elif r.winner == agent.name:
+            stats["as_second"]["win"] += 1
+        else:
+            stats["as_second"]["loss"] += 1
+    return stats

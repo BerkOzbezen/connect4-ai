@@ -136,6 +136,18 @@ class Board:
         candidate = self.position | self._move_bit(col)
         return _alignment(candidate)
 
+    def is_winning_move_for_opponent(self, col: int) -> bool:
+        """Would playing ``col`` win for the *opponent*, if it were their turn?
+
+        Used to detect "must-block" threats: columns the opponent would win
+        by playing next, before the player to move has moved again.
+        """
+        if not self.can_play(col):
+            raise ValueError(f"column {col} is full")
+        opponent_position = self.mask ^ self.position
+        candidate = opponent_position | self._move_bit(col)
+        return _alignment(candidate)
+
     def play(self, col: int) -> "Board":
         if not self.can_play(col):
             raise ValueError(f"column {col} is full")

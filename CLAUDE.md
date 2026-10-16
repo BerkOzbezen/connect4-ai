@@ -14,7 +14,7 @@ Stanford formatı gereği her deney şu yapıda raporlanır:
 - **Analiz:** öğrenme eğrileri, hata analizi, ablation, etik değerlendirme
 
 ## Donanım ve ortam
-- İşletim sistemi: Windows 11 (yerel; WSL KULLANILMIYOR). Proje klasörü: `C:\dev\connect4-ai`.
+- İşletim sistemi: Windows 11 (yerel; WSL KULLANILMIYOR). Proje klasörü: `C:\Users\BERK\Desktop\connect4-ai`.
   Kabuk: PowerShell (Git for Windows kurulu).
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU (driver 617.42, CUDA UMD 13.4).
 - Python 3.11+, sanal ortam: `.venv` (aktive etmek için: `.venv\Scripts\Activate.ps1`).
@@ -32,9 +32,14 @@ Stanford formatı gereği her deney şu yapıda raporlanır:
 - Kütüphaneler: numpy, torch, pytest, pandas, matplotlib, pyyaml, tqdm
 
 ## Ana metrikler (projenin "başarı" tanımı)
-1. **Optimal hamle oranı (OMR):** Solver ile etiketlenmiş test pozisyonlarında, ajanın seçtiği hamle solver'ın
-   en iyi hamlelerinden biri mi? Oyun aşamasına göre ayrı raporlanır:
-   açılış (0-10 taş), orta oyun (11-25 taş), oyun sonu (26+ taş).
+1. **Optimal hamle oranı (OMR):** Solver ile etiketlenmiş test pozisyonlarında, ajanın seçtiği hamle ne kadar
+   iyi? İki ayrı tanım kullanılır:
+   - **OMR-weak (ANA METRİK):** ajanın hamlesi, pozisyonun teorik sonucunu (sign(score): kazanç/beraberlik/
+     kayıp) koruyor mu? Yani `sign(scores[hamle]) == sign(max(scores))`.
+   - **OMR-strong:** ajanın hamlesi max skorlu hamlelerden biri mi (en hızlı kazanç / en geç kayıp).
+   Her ikisi için ayrı "trivial" tanımı vardır: tüm legal hamleler o tanıma göre optimalse pozisyon
+   trivial'dır. Raporlarda OMR hem tüm sette hem trivial olmayanlarda verilir. Oyun aşamasına göre de ayrı
+   raporlanır: açılış (0-10 taş), orta oyun (11-25 taş), oyun sonu (26+ taş).
 2. **Solver'a karşı sonuç:** Ajan 1. oyuncu ve 2. oyuncu olarak solver'a karşı galibiyet/beraberlik/mağlubiyet.
 3. **Elo:** Tüm ajanlar arasında turnuva ile hesaplanır.
 4. **Öğrenme eğrisi:** Self-play oyun sayısına göre OMR.
@@ -113,7 +118,7 @@ connect4-ai/
 ## Milestone durumu
 - [x] M1: Oyun motoru (bitboard) + testler
 - [x] M2: Solver entegrasyonu + solver etiketli test seti
-- [ ] M3: Baseline'lar (random, heuristic, minimax) + turnuva + Elo + OMR değerlendirmesi
+- [x] M3: Baseline'lar (random, heuristic, minimax) + turnuva + Elo + OMR değerlendirmesi
 - [ ] M4: TD self-play ajanı + öğrenme eğrisi
 - [ ] M5: AlphaZero-lite (MCTS + ağ) + eğitim
 - [ ] M6: Deneyler: ablation, hata analizi, zugzwang (tek-çift tehdit) testi

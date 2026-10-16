@@ -110,6 +110,21 @@ def test_diagonal_down_win():
     assert board.result() == -1
 
 
+def test_is_winning_move_for_opponent():
+    # After X plays [0,6,1,6,2,6], O is to move and must block column 3
+    # (X would win there) -- i.e. it's a winning move *for the opponent*
+    # (X), not for O (the player to move).
+    board = Board.from_moves([0, 6, 1, 6, 2, 6])
+    assert board.current_player == 1  # X to move, about to win
+    board = board.play(3)
+    assert board.current_player == 2  # O to move now; too late, X already won
+    # Build the pre-win position again to test the *before* state instead.
+    pre = Board.from_moves([0, 6, 1, 6, 2])
+    assert pre.current_player == 2  # O to move
+    assert not pre.is_winning_move(3)  # O doesn't win by playing col 3
+    assert pre.is_winning_move_for_opponent(3)  # but X would, if O passes
+
+
 def test_result_perspective():
     # After a win, result() is reported from the perspective of the player
     # who is now to move, i.e. the *loser*: it must be -1, never +1.
