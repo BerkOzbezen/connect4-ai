@@ -19,9 +19,11 @@ class SolverAgent(Agent):
 
     name = "solver"
 
-    def __init__(self, solver: Solver, seed: Optional[int] = None) -> None:
+    def __init__(self, solver: Solver, seed: Optional[int] = None, name: Optional[str] = None) -> None:
         self.solver = solver
         self.rng = random.Random(seed)
+        if name is not None:
+            self.name = name
 
     def select_move(self, board: Board) -> int:
         return self.rng.choice(self.solver.best_moves(board))

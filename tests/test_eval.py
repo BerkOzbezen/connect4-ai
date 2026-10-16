@@ -12,7 +12,7 @@ from c4.agents.solver_agent import SolverAgent
 from c4.eval.elo import compute_elo
 from c4.eval.metrics import evaluate_omr
 from c4.eval.testset import load_testset
-from c4.eval.tournament import GameResult, play_match
+from c4.eval.tournament import GameResult, play_game, vs_solver, play_match
 from c4.solver import Solver
 
 SMOKE_TESTSET = Path("data/testset_smoke.jsonl")
@@ -42,12 +42,35 @@ def test_random_agent_omr_weak_is_plausible(smoke_testset):
 def test_elo_recovers_correct_order_from_synthetic_results():
     # A always beats B, B always beats "random" -> A > B > random.
     results = (
-        [GameResult("A", "B", "A", 20, ()) for _ in range(20)]
-        + [GameResult("B", "random", "B", 20, ()) for _ in range(20)]
+        [GameResult("A", "B", "A", 1, 20, ()) for _ in range(20)]
+        + [GameResult("B", "random", "B", 1, 20, ()) for _ in range(20)]
     )
     ratings = compute_elo(results, anchor="random")
     assert ratings["random"] == 0.0
     assert ratings["A"] > ratings["B"] > ratings["random"]
+
+
+def test_solver_vs_itself_first_seat_always_wins():
+    # From the empty board, perfect play: the first player always wins,
+    # regardless of which of the solver's equally-optimal moves get picked.
+    with Solver() as solver:
+        a = SolverAgent(solver, seed=0, name="solver_a")
+        b = SolverAgent(solver, seed=1, name="solver_b")
+        for _ in range(5):
+            r = play_game(a, b)
+            assert r.winner_seat == 1
+            r = play_game(b, a)
+            assert r.winner_seat == 1
+
+
+def test_no_agent_beats_or_draws_solver_as_second_player():
+    with Solver() as solver:
+        solver_agent = SolverAgent(solver, seed=0)
+        for agent in (RandomAgent(seed=0), HeuristicAgent(seed=0)):
+            stats = vs_solver(agent, solver_agent, n=10)
+            assert stats["as_second"]["win"] == 0
+            assert stats["as_second"]["draw"] == 0
+            assert stats["as_second"]["loss"] == 10
 
 
 def test_tournament_swaps_colors():

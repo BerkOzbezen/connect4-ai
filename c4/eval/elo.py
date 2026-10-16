@@ -30,9 +30,12 @@ def compute_elo(
         a, b = r.first_player, r.second_player
         ratings.setdefault(a, 0.0)
         ratings.setdefault(b, 0.0)
-        if r.winner is None:
+        # Read the outcome off winner_seat (1/2/None), not by comparing the
+        # `winner` name to `a` -- that comparison is unsound whenever a and
+        # b happen to be the same name (e.g. an agent playing itself).
+        if r.winner_seat is None:
             score_a = 0.5
-        elif r.winner == a:
+        elif r.winner_seat == 1:
             score_a = 1.0
         else:
             score_a = 0.0

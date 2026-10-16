@@ -102,6 +102,15 @@ def main() -> None:
                 row[f"{phase}_omr_strong"] = stats["omr_strong"]
             omr_rows.append(row)
 
+        # n_nontrivial_* are testset properties (same for every agent).
+        n = omr_rows[0]["n"]
+        n_nt_weak = res["n_nontrivial_weak"]
+        n_nt_strong = res["n_nontrivial_strong"]
+        print(
+            f"\ntrivial (weak):   {n - n_nt_weak}/{n} ({(n - n_nt_weak) / n:.1%})"
+            f"\ntrivial (strong): {n - n_nt_strong}/{n} ({(n - n_nt_strong) / n:.1%})"
+        )
+
         # -- vs solver ----------------------------------------------------
         vs_solver_rows = []
         print("\n=== vs solver ===")
@@ -161,17 +170,22 @@ def main() -> None:
     # -- summary table --------------------------------------------------
     omr_by_name = {r["agent"]: r for r in omr_rows}
     vs_by_name = {r["agent"]: r for r in vs_solver_rows}
-    print("\n| agent | Elo | OMR-weak | OMR-strong | vs-solver 1st (G/B/M) | vs-solver 2nd (G/B/M) |")
-    print("|---|---|---|---|---|---|")
+    print(
+        "\n| agent | Elo | OMR-weak | OMR-weak (nontrivial) | OMR-strong | "
+        "OMR-strong (nontrivial) | vs-solver 1st (G/B/M) | vs-solver 2nd (G/B/M) |"
+    )
+    print("|---|---|---|---|---|---|---|---|")
     for row in elo_rows:
         name = row["agent"]
         o = omr_by_name.get(name)
         v = vs_by_name.get(name)
         omr_w = f"{o['omr_weak']:.3f}" if o else "-"
+        omr_w_nt = f"{o['omr_weak_nontrivial']:.3f}" if o else "-"
         omr_s = f"{o['omr_strong']:.3f}" if o else "-"
+        omr_s_nt = f"{o['omr_strong_nontrivial']:.3f}" if o else "-"
         vs1 = f"{v['first_win']}/{v['first_draw']}/{v['first_loss']}" if v else "-"
         vs2 = f"{v['second_win']}/{v['second_draw']}/{v['second_loss']}" if v else "-"
-        print(f"| {name} | {row['elo']:.0f} | {omr_w} | {omr_s} | {vs1} | {vs2} |")
+        print(f"| {name} | {row['elo']:.0f} | {omr_w} | {omr_w_nt} | {omr_s} | {omr_s_nt} | {vs1} | {vs2} |")
 
 
 if __name__ == "__main__":

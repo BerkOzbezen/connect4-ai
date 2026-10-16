@@ -15,6 +15,7 @@ class GameResult:
     first_player: str  # name of the agent that moved first
     second_player: str
     winner: Optional[str]  # name of the winning agent, or None for a draw
+    winner_seat: Optional[int]  # 1/2 (which seat won), or None for a draw
     num_moves: int
     opening: tuple  # 0-based columns played before either agent moved
 
@@ -34,15 +35,16 @@ def play_game(agent1: Agent, agent2: Agent, opening: Optional[list[int]] = None)
 
     result = board.result()  # perspective of the player to move (loser or drawer)
     if result == 0:
-        winner = None
+        winner_seat = None
     else:
-        winner_slot = 2 if board.current_player == 1 else 1
-        winner = agents[winner_slot].name
+        winner_seat = 2 if board.current_player == 1 else 1
+    winner = None if winner_seat is None else agents[winner_seat].name
 
     return GameResult(
         first_player=agent1.name,
         second_player=agent2.name,
         winner=winner,
+        winner_seat=winner_seat,
         num_moves=board.num_moves,
         opening=tuple(opening),
     )
@@ -74,24 +76,31 @@ def vs_solver(agent: Agent, solver_agent: Agent, n: int) -> dict:
     agent should never lose as player 1; a perfect agent can never beat a
     perfect solver as player 2 either (it should always draw-or-lose
     exactly as the solver forces).
+
+    Outcomes are read off ``GameResult.winner_seat`` (1/2/None), never by
+    comparing ``winner`` names: ``agent`` and ``solver_agent`` can be two
+    instances that happen to share a name (e.g. evaluating the solver
+    against itself), in which case comparing names can't tell the two
+    apart and silently misattributes every decisive game to whichever
+    side the comparison happens to match.
     """
     stats = {
         "as_first": {"win": 0, "draw": 0, "loss": 0},
         "as_second": {"win": 0, "draw": 0, "loss": 0},
     }
     for _ in range(n):
-        r = play_game(agent, solver_agent)
-        if r.winner is None:
+        r = play_game(agent, solver_agent)  # agent is seat 1
+        if r.winner_seat is None:
             stats["as_first"]["draw"] += 1
-        elif r.winner == agent.name:
+        elif r.winner_seat == 1:
             stats["as_first"]["win"] += 1
         else:
             stats["as_first"]["loss"] += 1
     for _ in range(n):
-        r = play_game(solver_agent, agent)
-        if r.winner is None:
+        r = play_game(solver_agent, agent)  # agent is seat 2
+        if r.winner_seat is None:
             stats["as_second"]["draw"] += 1
-        elif r.winner == agent.name:
+        elif r.winner_seat == 2:
             stats["as_second"]["win"] += 1
         else:
             stats["as_second"]["loss"] += 1
