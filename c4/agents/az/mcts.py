@@ -45,7 +45,11 @@ class Node:
         self.W = 0.0
         self.children: dict[int, "Node"] = {}
         self.is_expanded = False
-        self.terminal_value = board.result() if board.is_terminal() else None
+        # board.is_terminal() itself computes result() internally; calling
+        # both would compute it twice per Node (this fires for every child
+        # created during every MCTS expansion -- thousands of times per
+        # self-play game, measurably expensive).
+        self.terminal_value = board.result()
         self._pending_value = 0.0
 
 

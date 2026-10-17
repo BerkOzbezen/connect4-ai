@@ -1,13 +1,35 @@
-# Chosen by the M5 perf benchmark + decision rule (see session report):
-# - sims=100 never reached >=15 games/s even at parallel_games=512 (best:
-#   5.35 games/s), so sims=50 is used instead.
-# - Fastest sims=50 config measured: parallel_games=512 + use_cache=True,
-#   11.94 games/s (vs 9.97 without cache).
-# - 5 blocks vs 3 blocks: 5-block net was NOT slower than the 3-block net
-#   at matching settings (5.32 vs 4.54 games/s at 512/100), so the ">70%"
-#   threshold is trivially satisfied -- keep 5 blocks.
-# - total_games = 11.94 * 7200 * 0.8 = 68774 -> rounded to 70000.
-# - eval_every = 70000 / 30 ~= 2333 -> rounded to 2300 (30 eval points).
+# Chosen by the M5 perf benchmark + decision rule (see session report).
+#
+# IMPORTANT correctness check first: the user suspected the network might
+# be running on CPU (cProfile tottime in conv2d/batchnorm, amp being 3x
+# SLOWER, FLOP math implying ms not matching). Verified directly:
+# next(net.parameters()).device and the input tensor's .device were both
+# "cuda:0" throughout training/eval/self-play (same for the TD side,
+# checked too -- no bug there). A synchronized micro-benchmark confirmed
+# the network itself is genuinely fast on the GPU (~2.9ms/forward at
+# batch=512, matching the ~1-3ms FLOP estimate). The real bottleneck,
+# found by timing each MCTS simulation phase separately (with
+# cuda.synchronize()): Python-side MCTS bookkeeping -- specifically
+# `az.mcts.Node.__init__` was calling `board.result()` *twice* per node
+# (once indirectly via `board.is_terminal()`, once directly), for every
+# child created during every expansion (thousands of times per game).
+# Fixed to call it once. Re-measured after the fix; amp went from
+# catastrophically slower at batch=64 (an artifact of per-call autocast
+# context overhead dominating at tiny scale) to roughly neutral at
+# batch=512 (now that Python/node overhead dominates total time, not the
+# forward pass, speeding up only the forward pass barely moves the needle).
+# Still no net win from amp, so it stays off.
+#
+# - sims=100 still never reached >=15 games/s at parallel_games=512 (best:
+#   4.99 games/s), so sims=50 is used instead.
+# - Fastest sims=50 config (post-fix): parallel_games=512, use_cache=True,
+#   use_amp=False -> 10.63 games/s (amp=True: 10.56, essentially the same).
+# - 5 blocks vs 3 blocks: unaffected by the node-creation fix (applies
+#   equally to both), prior finding stands -- 5-block net was not slower
+#   than 3-block at matching settings, so keep 5 blocks.
+# - total_games = 10.63 * 7200 * 0.8 = 61229 -> rounded to 60000 (well
+#   under the 400000 cap).
+# - eval_every = 60000 / 30 = 2000.
 res_blocks: 5
 channels: 64
 
@@ -27,8 +49,8 @@ lr: 0.001
 weight_decay: 0.0001
 
 buffer_positions: 150000
-total_games: 70000
-eval_every: 2300
+total_games: 60000
+eval_every: 2000
 eval_sims: 50
 seed: 0
 
