@@ -167,3 +167,61 @@ def uniform_zero_evaluator(boards: Sequence[Board]) -> tuple[list[list[float]], 
     policies = [[1.0 / WIDTH] * WIDTH for _ in boards]
     values = [0.0 for _ in boards]
     return policies, values
+
+
+class CachingEvaluator:
+    """Wraps an evaluator with a ``board.key()``-based cache, mirror-aware
+    (a cache hit on the mirrored key is used with the policy reversed --
+    value is mirror-invariant). Valid only within one self-play iteration,
+    during which the network is held fixed; create a fresh instance (or
+    call ``clear()``) every iteration. Root Dirichlet noise is applied by
+    MCTS *after* this evaluator returns, so noise never pollutes the cache.
+    """
+
+    def __init__(self, base_evaluator: Evaluator):
+        self.base = base_evaluator
+        self.cache: dict[int, tuple[list[float], float]] = {}
+        self.hits = 0
+        self.misses = 0
+
+    def clear(self) -> None:
+        self.cache.clear()
+        self.hits = 0
+        self.misses = 0
+
+    @property
+    def hit_rate(self) -> float:
+        total = self.hits + self.misses
+        return self.hits / total if total else 0.0
+
+    def __call__(self, boards: Sequence[Board]) -> tuple[list[list[float]], list[float]]:
+        results: list[Optional[tuple[list[float], float]]] = [None] * len(boards)
+        miss_positions: list[int] = []
+        miss_boards: list[Board] = []
+
+        for i, board in enumerate(boards):
+            key = board.key()
+            entry = self.cache.get(key)
+            if entry is not None:
+                results[i] = entry
+                self.hits += 1
+                continue
+            mirror_key = board.mirror().key()
+            mirror_entry = self.cache.get(mirror_key)
+            if mirror_entry is not None:
+                mirror_policy, value = mirror_entry
+                results[i] = (list(reversed(mirror_policy)), value)
+                self.hits += 1
+                continue
+            miss_positions.append(i)
+            miss_boards.append(board)
+            self.misses += 1
+
+        if miss_boards:
+            policies, values = self.base(miss_boards)
+            for j, i in enumerate(miss_positions):
+                entry = (list(policies[j]), float(values[j]))
+                results[i] = entry
+                self.cache[boards[i].key()] = entry
+
+        return [r[0] for r in results], [r[1] for r in results]

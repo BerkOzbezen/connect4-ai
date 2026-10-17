@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from c4.agents.az.mcts import root_pi, root_q, run_mcts, uniform_zero_evaluator
-from c4.agents.az.net import AZNet, boards_to_tensor, legal_mask_tensor
+from c4.agents.az.mcts import CachingEvaluator, root_pi, root_q, run_mcts, uniform_zero_evaluator
+from c4.agents.az.net import AZNet, boards_to_tensor, evaluate_boards, legal_mask_tensor, make_evaluator
 from c4.agents.az.selfplay import ReplayBuffer
 from c4.agents.az.train import policy_value_loss, train
 from c4.board import WIDTH, Board
@@ -99,6 +99,61 @@ def test_mcts_accuracy_against_solver_oracle():
                 correct += 1
 
     assert correct / len(boards) >= 0.95, f"MCTS weak-OMR accuracy only {correct}/{len(boards)}"
+
+
+# ---------------------------------------------------------------------------
+# Performance-optimization correctness (cache, fp16 autocast)
+# ---------------------------------------------------------------------------
+
+
+def test_cached_and_uncached_mcts_give_the_same_pi():
+    device = torch.device("cpu")
+    torch.manual_seed(0)
+    net = AZNet(channels=16, res_blocks=2).to(device)
+    net.eval()
+    base_evaluator = make_evaluator(net, device)
+    board = Board.from_moves([3, 2, 4])
+
+    rng1 = random.Random(123)
+    roots1 = run_mcts(
+        base_evaluator, [board], sims=50, c_puct=2.0,
+        add_dirichlet_noise=True, dirichlet_alpha=1.0, dirichlet_eps=0.25, rng=rng1,
+    )
+    pi_uncached = root_pi(roots1[0])
+
+    cached_evaluator = CachingEvaluator(base_evaluator)
+    rng2 = random.Random(123)
+    roots2 = run_mcts(
+        cached_evaluator, [board], sims=50, c_puct=2.0,
+        add_dirichlet_noise=True, dirichlet_alpha=1.0, dirichlet_eps=0.25, rng=rng2,
+    )
+    pi_cached = root_pi(roots2[0])
+    assert pi_cached == pi_uncached
+
+    # A single MCTS search rarely transposes into a board it already has
+    # cached, so hits can legitimately be 0 so far. Re-searching the exact
+    # same (now-cached) board's mirror must hit, proving the cache (and its
+    # mirror-awareness) actually engages.
+    run_mcts(
+        cached_evaluator, [board.mirror()], sims=10, c_puct=2.0,
+        add_dirichlet_noise=True, dirichlet_alpha=1.0, dirichlet_eps=0.25, rng=rng2,
+    )
+    assert cached_evaluator.hits > 0
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="fp16 autocast only applies on CUDA")
+def test_amp_value_close_to_fp32():
+    device = torch.device("cuda")
+    torch.manual_seed(0)
+    net = AZNet(channels=64, res_blocks=5).to(device)
+    net.eval()
+    boards = _distinct_random_boards(7, 20)
+
+    _, value_fp32 = evaluate_boards(net, boards, device, use_amp=False)
+    _, value_fp16 = evaluate_boards(net, boards, device, use_amp=True)
+
+    max_diff = (value_fp32 - value_fp16).abs().max().item()
+    assert max_diff < 1e-2, f"fp16 vs fp32 value diff too large: {max_diff}"
 
 
 # ---------------------------------------------------------------------------

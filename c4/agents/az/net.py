@@ -25,20 +25,32 @@ from c4.board import HEIGHT, WIDTH, Board
 N_INPUT_PLANES = 3
 
 
-def boards_to_tensor(boards: Sequence[Board], device: torch.device) -> torch.Tensor:
+def boards_to_tensor(boards: Sequence[Board], device: torch.device, fast_io: bool = False) -> torch.Tensor:
+    """One vectorized numpy array built in Python, then exactly one host-to-
+    device transfer. With ``fast_io`` the source tensor is pinned first so
+    the transfer can be issued as ``non_blocking=True`` (only matters, and
+    only even applies, on CUDA)."""
     arr = np.zeros((len(boards), N_INPUT_PLANES, HEIGHT, WIDTH), dtype=np.float32)
     for i, b in enumerate(boards):
         arr[i, :2] = b.to_planes()
     arr[:, 2] = 1.0
-    return torch.from_numpy(arr).to(device)
+    t = torch.from_numpy(arr)
+    if fast_io and device.type == "cuda":
+        t = t.pin_memory()
+        return t.to(device, non_blocking=True)
+    return t.to(device)
 
 
-def legal_mask_tensor(boards: Sequence[Board], device: torch.device) -> torch.Tensor:
+def legal_mask_tensor(boards: Sequence[Board], device: torch.device, fast_io: bool = False) -> torch.Tensor:
     mask = np.zeros((len(boards), WIDTH), dtype=bool)
     for i, b in enumerate(boards):
         for col in b.legal_moves():
             mask[i, col] = True
-    return torch.from_numpy(mask).to(device)
+    t = torch.from_numpy(mask)
+    if fast_io and device.type == "cuda":
+        t = t.pin_memory()
+        return t.to(device, non_blocking=True)
+    return t.to(device)
 
 
 class ResidualBlock(nn.Module):
@@ -94,9 +106,13 @@ class AZNet(nn.Module):
         return policy_logits, value
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def evaluate_boards(
-    net: AZNet, boards: Sequence[Board], device: torch.device
+    net: AZNet,
+    boards: Sequence[Board],
+    device: torch.device,
+    use_amp: bool = False,
+    fast_io: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Batched (policy_probs (N,7), value (N,)) for non-terminal boards.
 
@@ -108,24 +124,39 @@ def evaluate_boards(
     simulation loops (thousands of calls per game), and ``nn.Module.eval()``
     recurses into every submodule on every call, which measurably adds up.
     Callers must put the net in eval mode once beforehand.
+
+    ``use_amp``: fp16 autocast on CUDA (no-op on CPU). ``fast_io``: pinned
+    + non_blocking host<->device transfers (see boards_to_tensor).
     """
     if not boards:
         return torch.empty(0, WIDTH, device=device), torch.empty(0, device=device)
-    x = boards_to_tensor(boards, device)
-    logits, value = net(x)
-    mask = legal_mask_tensor(boards, device)
-    logits = logits.masked_fill(~mask, float("-inf"))
+    x = boards_to_tensor(boards, device, fast_io=fast_io)
+    mask = legal_mask_tensor(boards, device, fast_io=fast_io)
+    if use_amp and device.type == "cuda":
+        with torch.autocast(device_type="cuda", dtype=torch.float16):
+            logits, value = net(x)
+    else:
+        logits, value = net(x)
+    logits = logits.float().masked_fill(~mask, float("-inf"))
     policy = torch.softmax(logits, dim=1)
-    return policy, value
+    return policy, value.float()
 
 
-def make_evaluator(net: AZNet, device: torch.device):
+def make_evaluator(net: AZNet, device: torch.device, use_amp: bool = False, fast_io: bool = False):
     """Adapt an AZNet to the plain-Python ``c4.agents.az.mcts.Evaluator``
     interface (list-of-lists policy, list of float values), decoupling
     mcts.py from torch entirely."""
 
     def evaluator(boards: Sequence[Board]) -> tuple[list[list[float]], list[float]]:
-        policy, value = evaluate_boards(net, boards, device)
+        policy, value = evaluate_boards(net, boards, device, use_amp=use_amp, fast_io=fast_io)
+        if fast_io and device.type == "cuda":
+            # Issue both device->host copies before blocking on either, then
+            # sync once -- two independent .cpu() calls would each block in
+            # turn (two sync points instead of one).
+            policy_cpu = policy.to("cpu", non_blocking=True)
+            value_cpu = value.to("cpu", non_blocking=True)
+            torch.cuda.synchronize()
+            return policy_cpu.tolist(), value_cpu.tolist()
         return policy.cpu().tolist(), value.cpu().tolist()
 
     return evaluator

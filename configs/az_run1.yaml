@@ -1,0 +1,40 @@
+# Chosen by the M5 perf benchmark + decision rule (see session report):
+# - sims=100 never reached >=15 games/s even at parallel_games=512 (best:
+#   5.35 games/s), so sims=50 is used instead.
+# - Fastest sims=50 config measured: parallel_games=512 + use_cache=True,
+#   11.94 games/s (vs 9.97 without cache).
+# - 5 blocks vs 3 blocks: 5-block net was NOT slower than the 3-block net
+#   at matching settings (5.32 vs 4.54 games/s at 512/100), so the ">70%"
+#   threshold is trivially satisfied -- keep 5 blocks.
+# - total_games = 11.94 * 7200 * 0.8 = 68774 -> rounded to 70000.
+# - eval_every = 70000 / 30 ~= 2333 -> rounded to 2300 (30 eval points).
+res_blocks: 5
+channels: 64
+
+sims: 50
+c_puct: 2.0
+q_init: 0.0
+dirichlet_alpha: 1.0
+dirichlet_eps: 0.25
+temp_moves: 8
+
+parallel_games: 512
+games_per_iter: 512
+train_steps_per_iter: 32
+batch_size: 256
+
+lr: 0.001
+weight_decay: 0.0001
+
+buffer_positions: 150000
+total_games: 70000
+eval_every: 2300
+eval_sims: 50
+seed: 0
+
+use_cache: true
+use_amp: false
+fast_io: false
+
+testset_path: data/testset_v1.jsonl
+eval_subset_size: 1000

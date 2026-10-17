@@ -16,8 +16,9 @@ from __future__ import annotations
 import random
 from collections import deque
 from dataclasses import dataclass
+from typing import Optional
 
-from c4.agents.az.mcts import Node, root_pi, run_mcts
+from c4.agents.az.mcts import CachingEvaluator, Node, root_pi, run_mcts
 from c4.agents.az.net import AZNet, make_evaluator
 from c4.board import WIDTH, Board
 
@@ -39,15 +40,26 @@ def play_batch_games(
     dirichlet_eps: float,
     q_init: float,
     rng: random.Random,
-) -> tuple[list[list[Position]], list[Board]]:
+    use_amp: bool = False,
+    fast_io: bool = False,
+    use_cache: bool = False,
+) -> tuple[list[list[Position]], list[Board], Optional[float]]:
     """Play ``n_games`` self-play games to completion.
 
-    Returns (trajectories, final_boards): trajectories[i] is the list of
-    (board, pi) recorded for game i (z is filled in separately, see
-    compute_z), final_boards[i] is the terminal board that game ended on.
+    Returns (trajectories, final_boards, cache_hit_rate): trajectories[i]
+    is the list of (board, pi) recorded for game i (z is filled in
+    separately, see compute_z), final_boards[i] is the terminal board that
+    game ended on, cache_hit_rate is None unless use_cache=True.
+
+    With ``use_cache``, a fresh board.key()-based cache (see
+    CachingEvaluator) is created for this call only -- correct as long as
+    the network doesn't change mid-call, which it doesn't (this is exactly
+    one self-play generation phase of one training iteration).
     """
     net.eval()  # once per call, not once per simulation -- see net.evaluate_boards
-    evaluator = make_evaluator(net, device)
+    base_evaluator = make_evaluator(net, device, use_amp=use_amp, fast_io=fast_io)
+    cache = CachingEvaluator(base_evaluator) if use_cache else None
+    evaluator = cache if cache is not None else base_evaluator
     boards: list[Board] = [Board.empty() for _ in range(n_games)]
     trajectories: list[list[Position]] = [[] for _ in range(n_games)]
     ply = [0] * n_games
@@ -85,7 +97,8 @@ def play_batch_games(
                 new_active.append(i)
         active = new_active
 
-    return trajectories, boards
+    hit_rate = cache.hit_rate if cache is not None else None
+    return trajectories, boards, hit_rate
 
 
 def compute_z(trajectory: list[Position], final_board: Board) -> list[float]:

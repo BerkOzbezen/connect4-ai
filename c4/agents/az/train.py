@@ -83,6 +83,7 @@ METRICS_FIELDS = [
     "value_loss",
     "loss",
     "games_per_sec",
+    "cache_hit_rate",
     "elapsed_s",
     "elapsed_total_s",
 ]
@@ -121,6 +122,9 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
     total_games = config["total_games"]
     eval_every = config.get("eval_every", 1000)
     eval_sims = config.get("eval_sims", 50)
+    use_amp = config.get("use_amp", False)
+    fast_io = config.get("fast_io", False)
+    use_cache = config.get("use_cache", False)
     buffer = ReplayBuffer(config.get("buffer_positions", 150_000))
 
     testset_path = Path(config.get("testset_path", "data/testset_v1.jsonl"))
@@ -142,6 +146,7 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
     stat_policy_losses: list[float] = []
     stat_value_losses: list[float] = []
     stat_gen_time = 0.0
+    stat_hit_rates: list[float] = []
 
     next_eval_boundary = ((games_played // eval_every) + 1) * eval_every
 
@@ -152,7 +157,7 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
         while remaining_in_iter > 0:
             batch_n = min(parallel_games, remaining_in_iter)
             t0 = time.perf_counter()
-            trajectories, final_boards = play_batch_games(
+            trajectories, final_boards, hit_rate = play_batch_games(
                 net,
                 device,
                 batch_n,
@@ -163,8 +168,13 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
                 dirichlet_eps,
                 q_init,
                 rng,
+                use_amp=use_amp,
+                fast_io=fast_io,
+                use_cache=use_cache,
             )
             stat_gen_time += time.perf_counter() - t0
+            if hit_rate is not None:
+                stat_hit_rates.append(hit_rate)
 
             for traj, final_board in zip(trajectories, final_boards):
                 stat_games += 1
@@ -241,6 +251,7 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
                 "value_loss": value_loss_avg,
                 "loss": loss_avg,
                 "games_per_sec": games_per_sec,
+                "cache_hit_rate": sum(stat_hit_rates) / len(stat_hit_rates) if stat_hit_rates else None,
                 "elapsed_s": elapsed,
                 "elapsed_total_s": elapsed_total_s,
             }
@@ -263,4 +274,5 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
             stat_policy_losses = []
             stat_value_losses = []
             stat_gen_time = 0.0
+            stat_hit_rates = []
             next_eval_boundary += eval_every
