@@ -1,0 +1,26 @@
+res_blocks: 5
+channels: 64
+
+sims: 100
+c_puct: 2.0
+q_init: 0.0
+dirichlet_alpha: 1.0
+dirichlet_eps: 0.25
+temp_moves: 8
+
+parallel_games: 32
+games_per_iter: 32
+train_steps_per_iter: 32
+batch_size: 256
+
+lr: 0.001
+weight_decay: 0.0001
+
+buffer_positions: 150000
+total_games: 300000
+eval_every: 1000
+eval_sims: 50
+seed: 0
+
+testset_path: data/testset_v1.jsonl
+eval_subset_size: 1000

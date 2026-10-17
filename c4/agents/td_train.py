@@ -203,7 +203,15 @@ def _winner_seat(final_board: Board) -> Optional[int]:
 # -- checkpoint I/O -----------------------------------------------------------
 
 
-def save_checkpoint(path: Path, net: nn.Module, optimizer, arch: str, games_played: int, config: dict) -> None:
+def save_checkpoint(
+    path: Path,
+    net: nn.Module,
+    optimizer,
+    arch: str,
+    games_played: int,
+    config: dict,
+    elapsed_total_s: float = 0.0,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
@@ -212,6 +220,7 @@ def save_checkpoint(path: Path, net: nn.Module, optimizer, arch: str, games_play
             "optimizer_state": optimizer.state_dict(),
             "games_played": games_played,
             "config": config,
+            "elapsed_total_s": elapsed_total_s,
         },
         path,
     )
@@ -246,6 +255,7 @@ METRICS_FIELDS = [
     "loss",
     "games_per_sec",
     "elapsed_s",
+    "elapsed_total_s",
 ]
 
 
@@ -257,9 +267,11 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
 
     arch = config["arch"]
     games_played = 0
+    elapsed_total_s = 0.0
     if resume_path is not None:
         net, ckpt = load_checkpoint(resume_path, device)
         games_played = ckpt["games_played"]
+        elapsed_total_s = ckpt.get("elapsed_total_s", 0.0)
         print(f"resumed from {resume_path} at games_played={games_played}")
     else:
         net = build_net(arch).to(device)
@@ -303,7 +315,8 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
     next_eval_boundary = ((games_played // eval_every) + 1) * eval_every
 
     while games_played < total_games:
-        t0 = time.perf_counter()
+        iter_t0 = time.perf_counter()
+        t0 = iter_t0
         progress = games_played / total_games
         trajectories, final_boards = play_batch(
             net, device, parallel_games, opening_max_moves, exploration, progress, rng
@@ -344,6 +357,8 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
             optimizer.step()
             stat_losses.append(loss.item())
 
+        elapsed_total_s += time.perf_counter() - iter_t0
+
         if games_played >= next_eval_boundary or games_played >= total_games:
             elapsed = stat_gen_time
             games_per_sec = stat_games / elapsed if elapsed > 0 else 0.0
@@ -374,12 +389,13 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
                 "loss": sum(stat_losses) / len(stat_losses) if stat_losses else None,
                 "games_per_sec": games_per_sec,
                 "elapsed_s": elapsed,
+                "elapsed_total_s": elapsed_total_s,
             }
             with metrics_path.open("a", encoding="utf-8", newline="") as f:
                 csv.DictWriter(f, fieldnames=METRICS_FIELDS).writerow(row)
 
             ckpt_path = run_dir / f"ckpt_{games_played}.pt"
-            save_checkpoint(ckpt_path, net, optimizer, arch, games_played, config)
+            save_checkpoint(ckpt_path, net, optimizer, arch, games_played, config, elapsed_total_s)
 
             print(
                 f"games={games_played:>7d} omr_weak={row['omr_weak']:.3f} "
