@@ -30,6 +30,19 @@
 # - total_games = 10.63 * 7200 * 0.8 = 61229 -> rounded to 60000 (well
 #   under the 400000 cap).
 # - eval_every = 60000 / 30 = 2000.
+#
+# A follow-up lazy-child-expansion rewrite of mcts.py was tried (skip
+# creating all 7 children's Board/Node objects on every expansion; only
+# materialize the one PUCT actually picks) and measured: 512/sims50 went
+# 10.63 -> 12.11 games/s (1.14x). The decision rule required >=1.3x to
+# keep it, so it was reverted (git checkout, never committed). Why the
+# gain was smaller than hoped: expansion cost did drop a lot (30.9ms ->
+# 13.5ms/round), but the *vectorized* PUCT selection over tiny (<=7
+# element) numpy arrays got much more expensive (1.8ms -> 13.0ms/round)
+# -- numpy's per-call dispatch overhead dominates at this array size, so
+# it ends up slower than the plain Python loop it replaced. Net: ~17%
+# faster overall, below the 1.3x bar. See session notes for the full
+# phase breakdown.
 res_blocks: 5
 channels: 64
 

@@ -1,0 +1,40 @@
+# Same selection rule and measured speed as configs/az_run1.yaml (see that
+# file's comments for the full derivation and the lazy-expansion experiment
+# that was tried and reverted): sims=100 never reached >=15 games/s at
+# parallel_games=512 (best 4.99 games/s), so sims=50 is used; fastest
+# sims=50 config measured: 512 batch, cache=True, amp=False -> 10.63 games/s.
+#
+# Budget: ~7 hours wall clock instead of ~2.
+# total_games = 10.63 * 25200 * 0.8 = 214,301 -> rounded to 215,000
+#   (well under the 400,000 cap).
+# eval_every = 215,000 / 30 = 7,166.7 -> rounded to 7,000.
+res_blocks: 5
+channels: 64
+
+sims: 50
+c_puct: 2.0
+q_init: 0.0
+dirichlet_alpha: 1.0
+dirichlet_eps: 0.25
+temp_moves: 8
+
+parallel_games: 512
+games_per_iter: 512
+train_steps_per_iter: 32
+batch_size: 256
+
+lr: 0.001
+weight_decay: 0.0001
+
+buffer_positions: 150000
+total_games: 215000
+eval_every: 7000
+eval_sims: 50
+seed: 0
+
+use_cache: true
+use_amp: false
+fast_io: false
+
+testset_path: data/testset_v1.jsonl
+eval_subset_size: 1000
