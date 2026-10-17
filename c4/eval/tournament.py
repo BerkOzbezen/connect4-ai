@@ -68,6 +68,30 @@ def play_match(agent1: Agent, agent2: Agent, n_games: int, seed: int = 0) -> lis
     return results[:n_games]
 
 
+def tally_results(results: list[GameResult], agent_name: str) -> tuple[int, int, int]:
+    """(wins, draws, losses) for ``agent_name`` across ``results``.
+
+    Determined by seat (first/second player + ``winner_seat``), not by
+    comparing ``winner`` to ``agent_name`` -- within one GameResult,
+    first_player and second_player are always two distinct agents, so
+    matching ``agent_name`` against whichever side it actually played is
+    safe. (This still assumes ``agent_name`` is not itself used by *both*
+    sides of the same match -- see vs_solver for that self-play case,
+    which bypasses names entirely.)
+    """
+    wins = draws = losses = 0
+    for r in results:
+        if r.winner_seat is None:
+            draws += 1
+        elif (r.first_player == agent_name and r.winner_seat == 1) or (
+            r.second_player == agent_name and r.winner_seat == 2
+        ):
+            wins += 1
+        else:
+            losses += 1
+    return wins, draws, losses
+
+
 def vs_solver(agent: Agent, solver_agent: Agent, n: int) -> dict:
     """Play ``agent`` against ``solver_agent`` from the empty board (no
     opening), ``n`` games as the first player and ``n`` as the second.

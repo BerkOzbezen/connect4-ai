@@ -27,7 +27,7 @@ from c4.agents.solver_agent import SolverAgent  # noqa: E402
 from c4.eval.elo import compute_elo  # noqa: E402
 from c4.eval.metrics import evaluate_omr  # noqa: E402
 from c4.eval.testset import load_testset  # noqa: E402
-from c4.eval.tournament import play_match, vs_solver  # noqa: E402
+from c4.eval.tournament import play_match, tally_results, vs_solver  # noqa: E402
 from c4.solver import Solver  # noqa: E402
 
 
@@ -143,9 +143,7 @@ def main() -> None:
             results = play_match(agents[name_a], agents[name_b], n_games=args.games, seed=args.seed)
             dt = time.perf_counter() - t0
             all_results.extend(results)
-            wins_a = sum(1 for r in results if r.winner == agents[name_a].name)
-            wins_b = sum(1 for r in results if r.winner == agents[name_b].name)
-            draws = sum(1 for r in results if r.winner is None)
+            wins_a, draws, wins_b = tally_results(results, agents[name_a].name)
             print(f"{name_a:10s} vs {name_b:10s}: {wins_a}-{draws}-{wins_b} [{dt:.1f}s]")
             for r in results:
                 match_rows.append(

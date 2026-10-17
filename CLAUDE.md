@@ -119,7 +119,7 @@ connect4-ai/
 - [x] M1: Oyun motoru (bitboard) + testler
 - [x] M2: Solver entegrasyonu + solver etiketli test seti
 - [x] M3: Baseline'lar (random, heuristic, minimax) + turnuva + Elo + OMR değerlendirmesi
-- [ ] M4: TD self-play ajanı + öğrenme eğrisi
+- [x] M4: TD self-play ajanı + öğrenme eğrisi
 - [ ] M5: AlphaZero-lite (MCTS + ağ) + eğitim
 - [ ] M6: Deneyler: ablation, hata analizi, zugzwang (tek-çift tehdit) testi
 - [ ] M7: Grafikler + rapor için tablolar

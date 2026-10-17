@@ -8,7 +8,7 @@ import time
 from typing import Optional
 
 from c4.agents.base import Agent
-from c4.board import H1, HEIGHT, WIDTH, Board, COLUMN_MASK
+from c4.board import WIDTH, Board, COLUMN_MASK, WINDOWS
 
 # -- hand-written evaluation function ---------------------------------------
 #
@@ -29,31 +29,6 @@ WIN_SCORE = 1_000_000
 _COLUMN_ORDER = sorted(range(WIDTH), key=lambda c: -CENTER_COL_WEIGHT[c])
 
 
-def _generate_windows() -> list[int]:
-    windows = []
-    # horizontal
-    for row in range(HEIGHT):
-        for col in range(WIDTH - 3):
-            windows.append(sum(1 << ((col + k) * H1 + row) for k in range(4)))
-    # vertical
-    for col in range(WIDTH):
-        for row in range(HEIGHT - 3):
-            windows.append(sum(1 << (col * H1 + row + k) for k in range(4)))
-    # diagonal "/" (up-right)
-    for col in range(WIDTH - 3):
-        for row in range(HEIGHT - 3):
-            windows.append(sum(1 << ((col + k) * H1 + row + k) for k in range(4)))
-    # diagonal "\" (down-right)
-    for col in range(WIDTH - 3):
-        for row in range(3, HEIGHT):
-            windows.append(sum(1 << ((col + k) * H1 + row - k) for k in range(4)))
-    return windows
-
-
-_WINDOWS = _generate_windows()
-assert len(_WINDOWS) == 69  # known total number of 4-in-a-row windows on 7x6
-
-
 def evaluate(board: Board) -> int:
     """Heuristic score of ``board`` from the perspective of the player to move.
 
@@ -64,7 +39,7 @@ def evaluate(board: Board) -> int:
     opp = board.mask ^ board.position
 
     score = 0
-    for window in _WINDOWS:
+    for window in WINDOWS:
         my_count = (me & window).bit_count()
         opp_count = (opp & window).bit_count()
         if my_count and opp_count:

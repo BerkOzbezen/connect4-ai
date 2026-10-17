@@ -48,6 +48,35 @@ TOP_MASK_COL = [(1 << (HEIGHT - 1)) << (col * H1) for col in range(WIDTH)]
 COLUMN_MASK = [((1 << HEIGHT) - 1) << (col * H1) for col in range(WIDTH)]
 
 
+def _generate_windows() -> list[int]:
+    """Every 4-cell "line" (window) that could become a win, as a bitmask."""
+    windows = []
+    # horizontal
+    for row in range(HEIGHT):
+        for col in range(WIDTH - 3):
+            windows.append(sum(1 << ((col + k) * H1 + row) for k in range(4)))
+    # vertical
+    for col in range(WIDTH):
+        for row in range(HEIGHT - 3):
+            windows.append(sum(1 << (col * H1 + row + k) for k in range(4)))
+    # diagonal "/" (up-right)
+    for col in range(WIDTH - 3):
+        for row in range(HEIGHT - 3):
+            windows.append(sum(1 << ((col + k) * H1 + row + k) for k in range(4)))
+    # diagonal "\" (down-right)
+    for col in range(WIDTH - 3):
+        for row in range(3, HEIGHT):
+            windows.append(sum(1 << ((col + k) * H1 + row - k) for k in range(4)))
+    return windows
+
+
+# All 69 four-in-a-row windows on a 7x6 board, as bitmasks. Shared by every
+# feature/evaluation function that scans "lines" (MinimaxAgent's hand-written
+# eval, the linear TD net's features, ...).
+WINDOWS = _generate_windows()
+assert len(WINDOWS) == 69  # known total number of 4-in-a-row windows on 7x6
+
+
 def _alignment(pos: int) -> bool:
     """True if the bitboard ``pos`` contains four connected stones.
 

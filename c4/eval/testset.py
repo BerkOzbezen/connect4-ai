@@ -132,6 +132,22 @@ def save_testset(records: list[dict], path: Path) -> None:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
+def sample_balanced_subset(records: list[dict], n: int, seed: int = 0) -> list[dict]:
+    """A deterministic, phase-balanced sample of ``n`` records from
+    ``records`` (e.g. a fixed, fast-to-evaluate subset of a big testset for
+    frequent monitoring during training)."""
+    rng = random.Random(seed)
+    by_phase = {phase: [r for r in records if r["phase"] == phase] for phase in PHASES}
+    targets = _phase_targets(n)
+    subset: list[dict] = []
+    for phase in PHASES:
+        pool = by_phase[phase]
+        k = min(targets[phase], len(pool))
+        subset.extend(rng.sample(pool, k))
+    rng.shuffle(subset)
+    return subset
+
+
 def load_testset(path: Path) -> list[dict]:
     path = Path(path)
     records = []
