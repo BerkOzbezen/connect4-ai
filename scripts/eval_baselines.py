@@ -26,7 +26,7 @@ from c4.agents.random_agent import RandomAgent  # noqa: E402
 from c4.agents.solver_agent import SolverAgent  # noqa: E402
 from c4.eval.elo import compute_elo  # noqa: E402
 from c4.eval.metrics import evaluate_omr  # noqa: E402
-from c4.eval.testset import load_testset  # noqa: E402
+from c4.eval.splits import load_split  # noqa: E402
 from c4.eval.tournament import play_match, tally_results, vs_solver  # noqa: E402
 from c4.solver import Solver  # noqa: E402
 
@@ -57,14 +57,18 @@ def write_csv(path: Path, rows: list[dict]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate baseline Connect Four agents")
     parser.add_argument("--testset", type=str, default="data/testset_v1.jsonl")
+    parser.add_argument(
+        "--split", type=str, default="final", choices=("all", "dev", "final"),
+        help="which part of --testset to report OMR on (default: final)",
+    )
     parser.add_argument("--games", type=int, default=40, help="round-robin games per pair")
     parser.add_argument("--vs-solver-n", type=int, default=20, help="games per color vs solver")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", type=str, default="runs")
     args = parser.parse_args()
 
-    testset = load_testset(Path(args.testset))
-    print(f"testset: {args.testset} ({len(testset)} pozisyon)")
+    testset = load_split(args.testset, split=args.split)
+    print(f"testset: {args.testset} split={args.split} ({len(testset)} pozisyon)")
 
     run_dir = Path(args.out) / f"baselines_{datetime.now():%Y%m%d_%H%M%S}"
 

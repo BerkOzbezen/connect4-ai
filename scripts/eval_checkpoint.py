@@ -24,7 +24,7 @@ from c4.agents.random_agent import RandomAgent  # noqa: E402
 from c4.agents.solver_agent import SolverAgent  # noqa: E402
 from c4.agents.td_agent import TDAgent  # noqa: E402
 from c4.eval.metrics import evaluate_omr  # noqa: E402
-from c4.eval.testset import load_testset  # noqa: E402
+from c4.eval.splits import load_split  # noqa: E402
 from c4.eval.tournament import play_match, tally_results, vs_solver  # noqa: E402
 from c4.solver import Solver  # noqa: E402
 
@@ -42,6 +42,11 @@ def main() -> None:
     parser.add_argument("--depth", type=int, default=1, help="TDAgent search depth")
     parser.add_argument("--sims", type=int, default=100, help="AZAgent MCTS simulations (0 = raw policy)")
     parser.add_argument("--testset", type=str, default="data/testset_v1.jsonl")
+    parser.add_argument(
+        "--split", type=str, default="final", choices=("all", "dev", "final"),
+        help="which part of --testset to report OMR on (default: final, i.e. excluding the "
+        "1000-position 'dev' subset used for monitoring during training)",
+    )
     parser.add_argument("--games", type=int, default=20, help="games per pair vs baselines")
     parser.add_argument("--vs-solver-n", type=int, default=20)
     parser.add_argument("--seed", type=int, default=0)
@@ -51,8 +56,8 @@ def main() -> None:
     kind = _detect_kind(checkpoint_path)
     print(f"checkpoint kind: {kind}")
 
-    testset = load_testset(Path(args.testset))
-    print(f"testset: {args.testset} ({len(testset)} pozisyon)")
+    testset = load_split(args.testset, split=args.split)
+    print(f"testset: {args.testset} split={args.split} ({len(testset)} pozisyon)")
 
     with Solver() as solver:
         if kind == "td":
@@ -69,7 +74,7 @@ def main() -> None:
         }
         solver_agent = SolverAgent(solver, seed=args.seed)
 
-        print("\n=== OMR (tam test seti) ===")
+        print(f"\n=== OMR ({args.split} split) ===")
         omr = evaluate_omr(agent, testset)
         print(f"n={omr['n']}")
         print(f"omr_weak            = {omr['omr_weak']:.3f}")
