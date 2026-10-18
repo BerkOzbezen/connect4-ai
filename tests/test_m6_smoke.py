@@ -79,7 +79,14 @@ def test_exp_errors_smoke(tmp_path):
     assert (tmp_path / "errors_heuristic_by_type.csv").exists()
 
 
+def test_exp_timing_estimate_smoke(tmp_path):
+    _run(["scripts/exp_timing_estimate.py", "--smoke", "--out-csv", str(tmp_path / "timing_estimate.csv")])
+    assert (tmp_path / "timing_estimate.csv").exists()
+
+
 def test_exp_final_tournament_smoke(tmp_path):
     _run(["scripts/exp_final_tournament.py", "--smoke", "--out-dir", str(tmp_path)])
     assert (tmp_path / "final_tournament_elo.csv").exists()
-    assert (tmp_path / "final_tournament_vs_solver.csv").exists()
+    assert (tmp_path / "tournament" / "vs_solver.csv").exists()
+    assert (tmp_path / "tournament" / "matches.csv").exists()
+    assert (tmp_path / "tournament" / "decision_log.txt").exists()
