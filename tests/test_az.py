@@ -16,9 +16,10 @@ from pathlib import Path
 import pytest
 import torch
 
+from c4.agents.az.agent import AZAgent
 from c4.agents.az.mcts import CachingEvaluator, root_pi, root_q, run_mcts, uniform_zero_evaluator
 from c4.agents.az.net import AZNet, boards_to_tensor, evaluate_boards, legal_mask_tensor, make_evaluator
-from c4.agents.az.selfplay import ReplayBuffer
+from c4.agents.az.selfplay import Position, ReplayBuffer, compute_z
 from c4.agents.az.train import policy_value_loss, train
 from c4.board import WIDTH, Board
 from c4.solver import Solver
@@ -101,6 +102,114 @@ def test_mcts_accuracy_against_solver_oracle():
     assert correct / len(boards) >= 0.95, f"MCTS weak-OMR accuracy only {correct}/{len(boards)}"
 
 
+class _SolverOutcomeNet(torch.nn.Module):
+    """A net-shaped module whose forward() ignores the input tensor and
+    returns (uniform policy, solver-outcome value) for whichever Board batch
+    was most recently handed to it via ``set_boards`` -- driving MCTS's
+    accuracy test through c4.agents.az.net.evaluate_boards/make_evaluator's
+    REAL code path (tensor construction, legal masking, softmax,
+    .cpu().tolist()), with only the compute (conv/batchnorm forward)
+    replaced. Catches a sign/data bug in that plumbing that a hand-rolled
+    test evaluator (as in test_mcts_accuracy_against_solver_oracle above)
+    would not.
+    """
+
+    def __init__(self, solver: Solver):
+        super().__init__()
+        self.solver = solver
+        self._boards: list[Board] = []
+
+    def set_boards(self, boards: list[Board]) -> None:
+        self._boards = boards
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        n = x.shape[0]
+        policy = torch.full((n, WIDTH), 1.0 / WIDTH, dtype=torch.float32, device=x.device)
+        values = torch.tensor(
+            [float(self.solver.outcome(b)) for b in self._boards], dtype=torch.float32, device=x.device
+        )
+        return policy, values
+
+
+def test_mcts_accuracy_through_real_evaluator_code_path():
+    """Same as test_mcts_accuracy_against_solver_oracle, but routed through
+    the real net.evaluate_boards/make_evaluator plumbing instead of a
+    hand-written fake evaluator (see _SolverOutcomeNet docstring)."""
+    rng = random.Random(1)
+    boards = [_random_nonterminal_board(rng) for _ in range(50)]
+    device = torch.device("cpu")
+
+    with Solver() as solver:
+        fake_net = _SolverOutcomeNet(solver)
+        real_evaluator = make_evaluator(fake_net, device)
+
+        def evaluator(bs):
+            fake_net.set_boards(bs)
+            return real_evaluator(bs)
+
+        correct = 0
+        for board in boards:
+            roots = run_mcts(evaluator, [board], sims=200, c_puct=2.0)
+            root = roots[0]
+            chosen = max(root.children.items(), key=lambda kv: kv[1].N)[0]
+
+            scores = solver.analyze(board)
+            legal_scores = [s for s in scores.values() if s is not None]
+            max_score = max(legal_scores)
+            true_sign = (max_score > 0) - (max_score < 0)
+            chosen_sign = (scores[chosen] > 0) - (scores[chosen] < 0)
+            if chosen_sign == true_sign:
+                correct += 1
+
+    assert correct / len(boards) >= 0.95, f"MCTS weak-OMR accuracy (real evaluator path) only {correct}/{len(boards)}"
+
+
+# ---------------------------------------------------------------------------
+# compute_z sign regression (the M5 self-play value-target bug)
+# ---------------------------------------------------------------------------
+
+
+def test_compute_z_sign_for_decisive_game():
+    # X (mover at even plies) wins with a horizontal 4 at row0, cols 0-3.
+    moves = [0, 6, 1, 6, 2, 6, 3]
+    board = Board.empty()
+    recorded = []
+    for col in moves:
+        recorded.append(board)
+        board = board.play(col)
+    final_board = board
+    assert final_board.is_terminal() and final_board.result() == -1  # O (to move) just lost
+
+    trajectory = [Position(board=b, pi=[0.0] * WIDTH) for b in recorded]
+    zs = compute_z(trajectory, final_board)
+
+    # trajectory[-1]'s mover is X, who played the winning move -> +1, not -1.
+    assert zs[-1] == 1.0
+    # Perspective alternates every ply: X's positions (even index) are all
+    # wins (+1), O's (odd index) are all losses (-1), for this fixed game.
+    for t, z in enumerate(zs):
+        assert z == (1.0 if t % 2 == 0 else -1.0)
+
+
+def test_compute_z_sign_for_drawn_game():
+    # Known 42-move sequence that fills the board with no winner (see
+    # tests/test_board.py::test_full_board_draw).
+    moves = [5, 0, 2, 3, 0, 2, 6, 0, 3, 5, 4, 6, 5, 0, 6, 6, 4, 3, 3, 6, 1,
+             0, 0, 2, 2, 4, 5, 4, 1, 3, 4, 3, 4, 6, 5, 5, 2, 2, 1, 1, 1, 1]
+    board = Board.empty()
+    recorded = []
+    for col in moves:
+        recorded.append(board)
+        board = board.play(col)
+    final_board = board
+    assert final_board.is_terminal() and final_board.result() == 0
+
+    trajectory = [Position(board=b, pi=[0.0] * WIDTH) for b in recorded]
+    zs = compute_z(trajectory, final_board)
+    assert zs[-1] == 0.0
+    assert all(z == 0.0 for z in zs)  # a draw is 0 from every ply's perspective
+
+
 # ---------------------------------------------------------------------------
 # Performance-optimization correctness (cache, fp16 autocast)
 # ---------------------------------------------------------------------------
@@ -174,6 +283,31 @@ def test_replay_buffer_mirror_flips_board_and_pi_together():
     assert buf.zs[0] == buf.zs[1] == 0.5
 
 
+def test_replay_buffer_sampling_keeps_board_pi_z_aligned():
+    """Pushes 7 distinct, individually-recognizable (board, pi, z) triples
+    (one-hot pi at a unique index, z encoding that same index) and checks
+    that sampling never cross-contaminates one push's board with another
+    push's pi/z -- i.e. no shuffling/indexing bug across the three parallel
+    deques, for either the plain or the mirrored half of each push."""
+    buf = ReplayBuffer(capacity=100)
+    boards = [Board.from_moves([c]) for c in range(WIDTH)]
+    for i, b in enumerate(boards):
+        pi = [0.0] * WIDTH
+        pi[i] = 1.0
+        buf.push_with_mirror(b, pi, float(i) - 3.0)
+
+    rng = random.Random(0)
+    sampled_boards, sampled_pis, sampled_zs = buf.sample(200, rng)
+    for b, pi, z in zip(sampled_boards, sampled_pis, sampled_zs):
+        i = int(round(z + 3.0))
+        assert sum(pi) == pytest.approx(1.0)
+        if b.key() == boards[i].key():
+            assert pi[i] == 1.0
+        else:
+            assert b.key() == boards[i].mirror().key(), "board/z mismatch: alignment broken"
+            assert list(reversed(pi))[i] == 1.0, "pi/z mismatch: alignment broken"
+
+
 # ---------------------------------------------------------------------------
 # Overfit test
 # ---------------------------------------------------------------------------
@@ -231,6 +365,89 @@ def test_net_can_overfit_a_small_fixed_set():
         final_loss = loss.item()
 
     assert final_loss < first_loss * 0.1, f"loss barely moved: {first_loss} -> {final_loss}"
+
+
+# ---------------------------------------------------------------------------
+# Match path: AZAgent (the actual agent class used in evaluation matches)
+# must find immediate wins / forced blocks, even with an untrained network
+# -- MCTS's terminal-value shortcut should dominate regardless of value
+# quality. This is what directly plays the minimax2/minimax6 matches during
+# training, so a failure here would explain match results independent of
+# how good the value head is.
+# ---------------------------------------------------------------------------
+
+
+def _board_with_winning_move(rng: random.Random) -> Board:
+    for _ in range(5000):
+        board = _random_nonterminal_board(rng)
+        if any(board.is_winning_move(c) for c in board.legal_moves()):
+            return board
+    raise RuntimeError("could not find a board with a winning move")
+
+
+def _board_requiring_block(rng: random.Random) -> Board:
+    for _ in range(5000):
+        board = _random_nonterminal_board(rng)
+        legal = board.legal_moves()
+        if any(board.is_winning_move(c) for c in legal):
+            continue  # exclude boards where we also have our own win (ambiguous test)
+        if any(board.is_winning_move_for_opponent(c) for c in legal):
+            return board
+    raise RuntimeError("could not find a board requiring a block")
+
+
+def test_azagent_finds_wins_and_blocks():
+    """Drives the real AZAgent class (the one actually used in evaluation
+    matches), but with its internal evaluator swapped for a solver-backed
+    one -- this isolates "does AZAgent's MCTS wiring + most-visited-column
+    selection work" from "is the (separately tested, see M5 session notes)
+    value head any good".
+
+    Two earlier versions of this test were wrong, not the agent:
+      1. A literally untrained (random-init) network missed 16/20 blocks at
+         sims=50 -- not a bug, just the expected limit of an uninformative
+         policy prior with so few simulations (finding a block requires
+         exploring 2 plies deep into *every* non-blocking branch far enough
+         to see the opponent's reply win there).
+      2. Even with the solver-backed evaluator, checking literal equality
+         against ``board.is_winning_move(chosen)`` gave 5/20 false "misses":
+         several of the generated positions had *more than one* winning
+         move, and the agent correctly picked a different, equally-optimal
+         one (verified Q=+1 for both) rather than specifically the
+         single-ply one `_board_with_winning_move` happened to find.
+         Correctness has to be checked against the solver's actual verdict
+         on whichever move was chosen, not against the one move the board
+         generator happened to look for.
+    """
+    rng = random.Random(2)
+    win_boards = [_board_with_winning_move(rng) for _ in range(20)]
+    block_boards = [_board_requiring_block(rng) for _ in range(20)]
+
+    net = AZNet(channels=16, res_blocks=2)  # irrelevant: evaluator is overridden below
+    agent = AZAgent(net, device=torch.device("cpu"), sims=50, seed=0)
+
+    with Solver() as solver:
+
+        def solver_evaluator(bs):
+            policies = [[1.0 / WIDTH] * WIDTH for _ in bs]
+            values = [float(solver.outcome(b)) for b in bs]
+            return policies, values
+
+        agent._evaluator = solver_evaluator
+
+        def chosen_move_is_optimal(board: Board) -> bool:
+            chosen = agent.select_move(board)
+            scores = solver.analyze(board)
+            legal_scores = [s for s in scores.values() if s is not None]
+            best_sign = (max(legal_scores) > 0) - (max(legal_scores) < 0)
+            chosen_sign = (scores[chosen] > 0) - (scores[chosen] < 0)
+            return chosen_sign == best_sign
+
+        win_correct = sum(1 for b in win_boards if chosen_move_is_optimal(b))
+        block_correct = sum(1 for b in block_boards if chosen_move_is_optimal(b))
+
+    assert win_correct == 20, f"missed {20 - win_correct}/20 immediate-win positions"
+    assert block_correct == 20, f"missed {20 - block_correct}/20 forced-block positions"
 
 
 # ---------------------------------------------------------------------------

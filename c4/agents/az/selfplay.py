@@ -103,10 +103,21 @@ def play_batch_games(
 
 def compute_z(trajectory: list[Position], final_board: Board) -> list[float]:
     """Game outcome z for every recorded position, from that position's
-    mover's perspective (full Monte-Carlo return, no bootstrapping)."""
+    mover's perspective (full Monte-Carlo return, no bootstrapping).
+
+    trajectory[-1].board is the position *before* the decisive (winning, or
+    board-filling) move -- its mover is the opposite side from
+    final_board's own to-move player (one more ply has been played by the
+    time we reach final_board). final_board.result() is already from
+    final_board's mover's perspective (the loser, or a drawer), so it must
+    be negated to get trajectory[-1]'s mover's (the winner's, or a
+    drawer's) perspective. Negation is a no-op for a draw (0 == -0), which
+    is exactly why this sign bug survived: it only corrupted decisive
+    games, not draws.
+    """
     n = len(trajectory)
     zs = [0.0] * n
-    zs[-1] = float(final_board.result())  # -1 (loss) or 0 (draw) for the final mover
+    zs[-1] = -float(final_board.result())
     for t in range(n - 2, -1, -1):
         zs[t] = -zs[t + 1]
     return zs

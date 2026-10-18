@@ -13,15 +13,34 @@ import time
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 import torch
 
 from c4.agents.az.agent import AZAgent, default_device
-from c4.agents.az.net import AZNet, boards_to_tensor, legal_mask_tensor
+from c4.agents.az.net import AZNet, boards_to_tensor, evaluate_boards, legal_mask_tensor
 from c4.agents.az.selfplay import ReplayBuffer, compute_z, play_batch_games
 from c4.agents.minimax_agent import MinimaxAgent
+from c4.board import Board
 from c4.eval.metrics import evaluate_omr
 from c4.eval.testset import load_testset, sample_balanced_subset
 from c4.eval.tournament import play_match, tally_results
+
+
+def value_outcome_correlation(net: AZNet, device: torch.device, records: list[dict]) -> Optional[float]:
+    """Pearson correlation between the net's raw value output V(board) and
+    the solver-labeled outcome (+1/0/-1, same perspective) for a list of
+    testset records. None if there's no variance to correlate (degenerate
+    case, e.g. empty records or a constant-output net)."""
+    if not records:
+        return None
+    boards = [Board.from_moves(r["moves"]) for r in records]
+    outcomes = np.array([float(r["outcome"]) for r in records])
+    net.eval()
+    _, values = evaluate_boards(net, boards, device)
+    v = np.asarray(values.cpu().tolist())
+    if v.std() == 0 or outcomes.std() == 0:
+        return None
+    return float(np.corrcoef(v, outcomes)[0, 1])
 
 
 def policy_value_loss(
@@ -71,6 +90,7 @@ METRICS_FIELDS = [
     "omr_weak_nontrivial_mcts",
     "omr_strong_mcts",
     "omr_strong_nontrivial_mcts",
+    "value_outcome_corr",
     "win_rate_minimax2",
     "draw_rate_minimax2",
     "loss_rate_minimax2",
@@ -217,6 +237,7 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
             omr0 = evaluate_omr(agent_sims0, eval_subset)
             agent_mcts = AZAgent(net, device=device, sims=eval_sims, c_puct=c_puct, q_init=q_init, seed=seed)
             omr_m = evaluate_omr(agent_mcts, eval_subset)
+            value_corr = value_outcome_correlation(net, device, eval_subset)
 
             res_m2 = play_match(agent_mcts, minimax2_agent, n_games=20, seed=seed)
             res_m6 = play_match(agent_mcts, minimax6_agent, n_games=20, seed=seed + 1)
@@ -239,6 +260,7 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
                 "omr_weak_nontrivial_mcts": omr_m["omr_weak_nontrivial"],
                 "omr_strong_mcts": omr_m["omr_strong"],
                 "omr_strong_nontrivial_mcts": omr_m["omr_strong_nontrivial"],
+                "value_outcome_corr": value_corr,
                 "win_rate_minimax2": w_m2 / 20,
                 "draw_rate_minimax2": d_m2 / 20,
                 "loss_rate_minimax2": l_m2 / 20,
@@ -261,9 +283,11 @@ def train(config: dict, run_dir: Path, resume_path: Optional[Path] = None) -> No
             ckpt_path = run_dir / f"ckpt_{games_played}.pt"
             save_checkpoint(ckpt_path, net, optimizer, games_played, config)
 
+            corr_str = f"{value_corr:.3f}" if value_corr is not None else "n/a"
             print(
                 f"games={games_played:>7d} omr_weak(mcts)={row['omr_weak_mcts']:.3f} "
-                f"omr_weak(sims0)={row['omr_weak_sims0']:.3f} vs_mm2={w_m2}/{d_m2}/{l_m2} "
+                f"omr_weak(sims0)={row['omr_weak_sims0']:.3f} value_corr={corr_str} "
+                f"vs_mm2={w_m2}/{d_m2}/{l_m2} "
                 f"vs_mm6={w_m6}/{d_m6}/{l_m6} loss={loss_avg:.4f} "
                 f"games/s={games_per_sec:.1f} ckpt={ckpt_path.name}"
             )

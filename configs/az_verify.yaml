@@ -1,0 +1,44 @@
+# Same hyperparameters as configs/az_run1.yaml, just a short budget
+# (~40 minutes at the measured 10.63 games/s) to verify the compute_z sign
+# fix (see session notes) actually produces a value head that correlates
+# positively with the true outcome, before committing to the full ~2h
+# az_run1 run.
+#
+# Success criteria for this run:
+#   (a) omr_weak_mcts clearly above omr_weak_sims0 (search should now add
+#       value over the raw policy, unlike the broken run where MCTS never
+#       beat -- and sometimes trailed -- the raw policy).
+#   (b) value_outcome_corr positive and increasing across eval rows (the
+#       broken run was -0.45 -> -0.53, i.e. negative and getting worse).
+#   (c) at least a few wins against minimax2 by games_played=20000 (the
+#       broken run was 0/0/20 at nearly every eval point).
+res_blocks: 5
+channels: 64
+
+sims: 50
+c_puct: 2.0
+q_init: 0.0
+dirichlet_alpha: 1.0
+dirichlet_eps: 0.25
+temp_moves: 8
+
+parallel_games: 512
+games_per_iter: 512
+train_steps_per_iter: 32
+batch_size: 256
+
+lr: 0.001
+weight_decay: 0.0001
+
+buffer_positions: 150000
+total_games: 20000
+eval_every: 2000
+eval_sims: 50
+seed: 0
+
+use_cache: true
+use_amp: false
+fast_io: false
+
+testset_path: data/testset_v1.jsonl
+eval_subset_size: 1000
