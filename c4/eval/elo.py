@@ -150,21 +150,45 @@ def _build_win_game_tables(aggregated: Aggregated, idx: dict[str, int]) -> tuple
     return wins, games
 
 
+def _apply_virtual_draws(wins: np.ndarray, games: np.ndarray, virtual_draws: float) -> tuple[np.ndarray, np.ndarray]:
+    """Add ``virtual_draws`` worth of a drawn game (0.5 win-credit to each
+    side) to every pair that has at least one real game played. This is a
+    regularizing prior: without it, any pair that's a complete sweep (one
+    side has zero recorded wins against the other -- e.g. a weak anchor
+    agent that only ever beat one opponent twice) sends that agent's MM
+    rating toward -infinity, and under bootstrap resampling the handful of
+    games that keep it finite may simply not get drawn in a given
+    resample, blowing the CI up toward +/-infinity too (see the module
+    docstring's CI story). ``virtual_draws`` is a prior *strength*, not a
+    count of anything real -- compute_elo_aggregated/bootstrap_elo_ci
+    report a sensitivity sweep over it (0.5/1/2) precisely because the
+    exact value is a modeling choice, not data."""
+    if virtual_draws == 0.0:
+        return wins, games
+    played = games > 0
+    wins = wins + np.where(played, 0.5 * virtual_draws, 0.0)
+    games = games + np.where(played, virtual_draws, 0.0)
+    return wins, games
+
+
 def compute_elo_aggregated(
     aggregated: Aggregated,
     anchor: str = DEFAULT_ANCHOR,
     epochs: int = 200,
+    virtual_draws: float = 0.0,
 ) -> dict[str, float]:
     """Fit Elo ratings from per-matchup aggregated (wins_a, draws, n)
     counts via the Bradley-Terry MM fixed-point iteration (``epochs`` MM
     iterations -- it converges in a few dozen, 200 is a comfortable
     margin). See the module docstring for why this replaces a
-    per-game/per-pair constant-step update on dense round robins."""
+    per-game/per-pair constant-step update on dense round robins, and
+    ``_apply_virtual_draws`` for what ``virtual_draws`` regularizes."""
     if not aggregated:
         return {anchor: 0.0}
     names = _names_with_anchor(aggregated, anchor)
     idx = {name: i for i, name in enumerate(names)}
     wins, games = _build_win_game_tables(aggregated, idx)
+    wins, games = _apply_virtual_draws(wins, games, virtual_draws)
     theta = _mm_fit(wins, games, idx[anchor], epochs)
     ratings = 400.0 * np.log10(theta)
     return {name: float(ratings[i]) for name, i in idx.items()}
@@ -176,6 +200,7 @@ def bootstrap_elo_ci(
     n_bootstrap: int = 1000,
     epochs: int = 200,
     seed: int = 0,
+    virtual_draws: float = 0.0,
 ) -> dict[str, tuple[float, float]]:
     """1000-style bootstrap: resample each matchup's outcome counts from a
     multinomial with the matchup's own observed (win_a, draw, win_b)
@@ -203,6 +228,7 @@ def bootstrap_elo_ci(
         games[:, i, j] += total
         games[:, j, i] += total
 
+    wins, games = _apply_virtual_draws(wins, games, virtual_draws)
     theta = _mm_fit(wins, games, idx[anchor], epochs)  # (n_bootstrap, N)
     ratings = 400.0 * np.log10(theta)
     ci: dict[str, tuple[float, float]] = {}

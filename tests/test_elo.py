@@ -107,3 +107,57 @@ def test_bootstrap_elo_ci_is_fast_and_brackets_point_estimate():
             continue
         lo, hi = ci[name]
         assert lo - 1e-6 <= rating <= hi + 1e-6, f"{name}: point={rating:.1f} outside CI [{lo:.1f}, {hi:.1f}]"
+
+
+def _near_sweep_results() -> list[GameResult]:
+    """Reproduces the M6 final-tournament failure mode: "random" has only
+    2 real wins total (both against "heuristic"), zero against everyone
+    else, with every other agent otherwise beating every other agent a
+    healthy mix of the time. Bootstrap resamples that happen not to draw
+    those 2 games make "random" a complete sweep victim against
+    "heuristic" too, which (without a prior) sends the MM fit to
+    +/-infinity depending on the resample."""
+    names = ["random", "heuristic", "minimax2", "minimax6"]
+    results = []
+    # random vs heuristic: 2 wins for random, rest for heuristic (38 games)
+    results += [GameResult("random", "heuristic", "random", 1, 20, ()) for _ in range(2)]
+    results += [GameResult("random", "heuristic", "heuristic", 2, 20, ()) for _ in range(38)]
+    # random vs everyone else: a total sweep (0 wins for random)
+    for other in ("minimax2", "minimax6"):
+        results += [GameResult("random", other, other, 2, 20, ()) for _ in range(40)]
+    # everyone else: a healthy, non-degenerate mix
+    for a, b in itertools.combinations(("heuristic", "minimax2", "minimax6"), 2):
+        results += [GameResult(a, b, a, 1, 20, ()) for _ in range(25)]
+        results += [GameResult(a, b, b, 2, 20, ()) for _ in range(15)]
+    return results
+
+
+def test_virtual_draws_prior_tames_near_sweep_ci_blowup():
+    results = _near_sweep_results()
+    aggregated = aggregate_matchups(results)
+
+    ci_unregularized = bootstrap_elo_ci(aggregated, anchor="random", n_bootstrap=300, epochs=200, seed=0)
+    # Without a prior, some resample drops both of random's 2 real wins,
+    # making it a total sweep victim and blowing the upper CI bound up.
+    assert ci_unregularized["heuristic"][1] > 5000.0
+
+    ci_regularized = bootstrap_elo_ci(
+        aggregated, anchor="random", n_bootstrap=300, epochs=200, seed=0, virtual_draws=1.0
+    )
+    for name, (lo, hi) in ci_regularized.items():
+        assert hi < 2000.0, f"{name}: CI upper bound {hi:.1f} still blown up with virtual_draws=1"
+        assert lo > -2000.0, f"{name}: CI lower bound {lo:.1f} still blown up with virtual_draws=1"
+
+
+def test_virtual_draws_prior_sensitivity_is_small_for_well_behaved_data():
+    # On non-degenerate data, the exact prior strength shouldn't matter
+    # much -- a sensitivity sweep is a sanity check, not expected to flip
+    # rankings.
+    results, _ = _synthetic_results(seed=0)
+    aggregated = aggregate_matchups(results)
+    fits = {
+        p: compute_elo_aggregated(aggregated, anchor="p0", epochs=200, virtual_draws=p) for p in (0.0, 0.5, 1.0, 2.0)
+    }
+    ranking_0 = sorted(fits[0.0], key=lambda n: -fits[0.0][n])
+    ranking_2 = sorted(fits[2.0], key=lambda n: -fits[2.0][n])
+    assert ranking_0 == ranking_2
