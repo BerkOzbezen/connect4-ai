@@ -100,7 +100,7 @@ def test_fig_7_threat_phase(tmp_path):
     with in_csv.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["agent", "group", "phase", "n", "omr_weak_nontrivial", "ci_lo", "ci_hi"])
         writer.writeheader()
-        for agent in ("heuristic", "td_cnn_d1"):
+        for agent in ("heuristic", "minimax6", "td_cnn_d1", "az_s50"):
             for group in ("no_threat", "p1_any", "p2_any"):
                 for phase in ("opening", "midgame", "endgame"):
                     writer.writerow({"agent": agent, "group": group, "phase": phase, "n": 10, "omr_weak_nontrivial": 0.7, "ci_lo": 0.5, "ci_hi": 0.9})
@@ -112,5 +112,7 @@ def test_fig_7_threat_phase(tmp_path):
 @requires_runs
 def test_fig_8_td_linear_weights(tmp_path):
     out = tmp_path / "td_linear_weights.png"
-    fig_8_td_linear_weights(out_path=out)
+    table_csv = tmp_path / "td_linear_weights.csv"
+    fig_8_td_linear_weights(out_path=out, table_csv=table_csv)
     assert out.exists()
+    assert table_csv.exists()

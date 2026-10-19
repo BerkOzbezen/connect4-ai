@@ -79,6 +79,28 @@ def elapsed_seconds_via_mtime(run_dir: Union[str, Path]) -> float:
     return end - start
 
 
+def checkpoint_elapsed_seconds(run_dir: Union[str, Path]) -> dict[int, float]:
+    """{games_played: wall-clock seconds since the run started} for every
+    checkpoint, from filesystem mtimes (same start reference as
+    elapsed_seconds_via_mtime). Use this -- not the in-code elapsed_s /
+    elapsed_total_s metrics.csv columns -- for any wall-clock comparison
+    across runs or any per-checkpoint wall-clock x-axis: both training
+    loops (c4/agents/td_train.py, c4/agents/az/train.py) reset or
+    accumulate their own timer *before* each periodic evaluation block
+    (evaluate_omr, play_match vs baselines, ...), so neither logged column
+    includes that eval time. Confirmed by comparing to this function's
+    output: td_cnn_run1's elapsed_s-cumsum total is ~40 min vs ~82 min
+    here; az_run2_long's elapsed_total_s final value is ~589 min vs ~797
+    min here. Mtimes capture true elapsed wall-clock, eval included."""
+    run_dir = Path(run_dir)
+    config_path = run_dir / "config.yaml"
+    ckpts = list_checkpoints(run_dir)
+    if not ckpts:
+        raise FileNotFoundError(f"no checkpoints found in {run_dir}")
+    start = config_path.stat().st_mtime if config_path.exists() else ckpts[0].stat().st_mtime
+    return {checkpoint_games(p): p.stat().st_mtime - start for p in ckpts}
+
+
 def checkpoint_at_elapsed(run_dir: Union[str, Path], target_seconds: float) -> Path:
     """The checkpoint whose cumulative elapsed_total_s is closest to
     ``target_seconds`` (reads metrics.csv, maps games_played -> ckpt file)."""

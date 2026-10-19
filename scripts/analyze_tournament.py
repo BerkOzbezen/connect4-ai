@@ -39,6 +39,7 @@ from c4.board import Board  # noqa: E402
 from c4.eval.elo import aggregate_matchups, bootstrap_elo_ci, compute_elo_aggregated  # noqa: E402
 from c4.eval.tournament import GameResult  # noqa: E402
 from c4.solver import Solver  # noqa: E402
+import scripts.plotting_common  # noqa: E402,F401 -- sets a Turkish-safe font via matplotlib rcParams
 
 SENSITIVITY_PRIORS = (0.5, 1.0, 2.0)
 PRIMARY_PRIOR = 1.0
@@ -119,8 +120,8 @@ def plot_pairwise_heatmap(matrix: dict, names: list[str], out_path: Path) -> Non
     ax.set_xticklabels(names, rotation=45, ha="right", fontsize=8)
     ax.set_yticklabels(names, fontsize=8)
     ax.set_xlabel("rakip")
-    ax.set_ylabel("ajan (satir)")
-    ax.set_title("Ikili karsilasma puan yuzdesi (satir ajaninin puani)")
+    ax.set_ylabel("ajan (satır, Elo sırasına göre)")
+    ax.set_title("İkili karşılaşma puan yüzdesi -- Elo sırasına göre", fontsize=11)
     for i in range(n):
         for j in range(n):
             if not np.isnan(grid[i, j]):
@@ -247,10 +248,11 @@ def main() -> None:
     agree = rankings_agree(sens_rows)
     print(f"saved: {out_dir}/elo_sensitivity.csv (ranking stable across priors: {agree})")
 
-    # --- pairwise matrix + heatmap ---
-    matrix = pairwise_matrix(results, names)
-    write_pairwise_csv(matrix, names, out_dir / "pairwise_matrix.csv")
-    plot_pairwise_heatmap(matrix, names, Path(args.out_fig))
+    # --- pairwise matrix + heatmap (Elo order: strongest first, top-left) ---
+    names_by_elo = sorted(names, key=lambda n: -elo_point.get(n, float("-inf")))
+    matrix = pairwise_matrix(results, names_by_elo)
+    write_pairwise_csv(matrix, names_by_elo, out_dir / "pairwise_matrix.csv")
+    plot_pairwise_heatmap(matrix, names_by_elo, Path(args.out_fig))
     print(f"saved: {out_dir}/pairwise_matrix.csv, {args.out_fig}")
 
     # --- opening-balance hypothesis (TD vs AZ) ---

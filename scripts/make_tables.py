@@ -40,7 +40,7 @@ from c4.agents.td_agent import default_device  # noqa: E402
 from c4.agents.td_net import build_net  # noqa: E402
 from c4.agents.td_net import evaluate_boards as td_evaluate_boards  # noqa: E402
 from c4.board import Board  # noqa: E402
-from c4.eval.checkpoints import checkpoint_games, elapsed_seconds_via_mtime, list_checkpoints  # noqa: E402
+from c4.eval.checkpoints import checkpoint_elapsed_seconds, checkpoint_games, list_checkpoints  # noqa: E402
 from c4.eval.splits import load_split  # noqa: E402
 from scripts.analyze_per_position import build_labels, load_cache  # noqa: E402
 
@@ -87,48 +87,58 @@ def _fmt(v) -> str:
     return str(v)
 
 
-def parse_ms_per_move(decision_log: Path) -> dict[str, float]:
-    ms = {}
-    for line in decision_log.read_text(encoding="utf-8").splitlines():
-        parts = line.strip().split()
-        if len(parts) == 3 and parts[2] == "ms/move":
-            ms[parts[0]] = float(parts[1])
+def load_ms_per_move_table(
+    search_scaling_csv: Path = Path("runs/m6/search_scaling.csv"),
+    extra_csv: Path = Path("runs/m7/ms_per_move_gpu_idle_extra.csv"),
+) -> dict[str, dict]:
+    """{agent: {"ms_per_move": float, "source": str}}. Primary source is
+    exp_search_scaling.py's own per-config timings (taken with the GPU
+    idle -- az_run2_long's training had already finished by the time
+    search_scaling ran in run_m6.ps1's cheap-to-expensive order). The 4
+    master-table agents it doesn't cover (random, heuristic, td_linear,
+    az@82dk) are filled from a small supplementary GPU-idle timing pass
+    (scripts/exp_final_tournament.py's measure_ms_per_move probe, run
+    standalone -- see runs/m7/ms_per_move_gpu_idle_extra.csv)."""
+    ms: dict[str, dict] = {}
+    name_by_param = {
+        ("td_cnn_alphabeta", "1"): "td_cnn_d1",
+        ("td_cnn_alphabeta", "3"): "td_cnn_d3",
+        ("az_mcts", "50"): "az_s50",
+        ("az_mcts", "200"): "az_s200",
+        ("minimax", "2"): "minimax2",
+        ("minimax", "4"): "minimax4",
+        ("minimax", "6"): "minimax6",
+    }
+    if search_scaling_csv.exists():
+        for row in csv.DictReader(search_scaling_csv.open(encoding="utf-8")):
+            agent = name_by_param.get((row["family"], row["param"]))
+            if agent:
+                ms[agent] = {"ms_per_move": float(row["ms_per_move"]), "source": "exp_search_scaling.py (GPU bos)"}
+    if extra_csv.exists():
+        for row in csv.DictReader(extra_csv.open(encoding="utf-8")):
+            ms[row["agent"]] = {"ms_per_move": float(row["ms_per_move"]), "source": "GPU bos, ayri olcum (M7)"}
     return ms
 
 
 def training_stats(run_dir: Optional[str], at_games: Optional[int] = None) -> tuple[Optional[int], Optional[float]]:
     """(games_played, wall_clock_minutes) -- the run's last row, or the row
     matching ``at_games`` if given (e.g. az@82dk uses an earlier
-    checkpoint than az_run2_long's final one).
-
-    Wall clock prefers the row's own cumulative elapsed_total_s when the
-    run logs one (az_run2_long: exact, including eval overhead). Runs
-    that don't (td_cnn_run1, td_linear_run1) only log per-row elapsed_s,
-    which undercounts -- it excludes time spent on periodic baseline
-    evaluation between training chunks (confirmed: td_cnn_run1's own
-    elapsed_s-cumsum total is ~40 min vs ~82 min measured from checkpoint
-    file mtimes). For the final row of such a run, elapsed_seconds_via_mtime
-    (file-mtime-based, see c4/eval/checkpoints.py) is used instead so every
-    row in the master table is wall-clock-comparable; this only has an
-    exact value for the *last* checkpoint, which is the only row these
-    runs are ever looked up at in this project.
-    """
+    checkpoint than az_run2_long's final one). Wall clock is always from
+    checkpoint_elapsed_seconds (filesystem mtimes) -- the single
+    consistent source used everywhere in this report (see that function's
+    docstring for why the in-code elapsed_s/elapsed_total_s metrics.csv
+    columns undercount and can't be used interchangeably across runs)."""
     if run_dir is None:
         return (None, None)
     with (Path(run_dir) / "metrics.csv").open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    row = rows[-1]
-    if at_games is not None:
-        row = next((r for r in rows if int(r["games_played"]) == at_games), row)
+    row = rows[-1] if at_games is None else next((r for r in rows if int(r["games_played"]) == at_games), rows[-1])
     games = int(row["games_played"])
-    if "elapsed_total_s" in row:
-        minutes = float(row["elapsed_total_s"]) / 60.0
-    else:
-        minutes = elapsed_seconds_via_mtime(run_dir) / 60.0
+    minutes = checkpoint_elapsed_seconds(run_dir)[games] / 60.0
     return (games, minutes)
 
 
-def build_master_table(cache_dir: Path, labels: dict, vs_solver_csv: Path, elo_csv: Path, ms_per_move: dict, az82dk_games: int) -> list[dict]:
+def build_master_table(cache_dir: Path, labels: dict, vs_solver_csv: Path, elo_csv: Path, ms_per_move: dict[str, dict], az82dk_games: int) -> list[dict]:
     vs_solver = {row["agent"]: row for row in csv.DictReader(vs_solver_csv.open(encoding="utf-8"))}
     elo = {row["agent"]: row for row in csv.DictReader(elo_csv.open(encoding="utf-8"))}
 
@@ -155,6 +165,10 @@ def build_master_table(cache_dir: Path, labels: dict, vs_solver_csv: Path, elo_c
         e = elo.get(name, {})
         at_games = az82dk_games if name == "az@82dk" else None
         games, minutes = training_stats(run_dir, at_games=at_games)
+        ms_entry = ms_per_move.get(name, {})
+        ms_source = ms_entry.get("source")
+        if ms_source and name.startswith("az"):
+            ms_source += " [batch'siz]"
 
         rows.append(
             {
@@ -171,7 +185,8 @@ def build_master_table(cache_dir: Path, labels: dict, vs_solver_csv: Path, elo_c
                 "elo": float(e["elo"]) if e.get("elo") else None,
                 "elo_ci_lo": float(e["ci_lo"]) if e.get("ci_lo") else None,
                 "elo_ci_hi": float(e["ci_hi"]) if e.get("ci_hi") else None,
-                "ms_per_move": ms_per_move.get(name),
+                "ms_per_move": ms_entry.get("ms_per_move"),
+                "ms_per_move_source": ms_source,
                 "training_games": games,
                 "training_wallclock_min": minutes,
             }
@@ -228,6 +243,41 @@ def build_case_study_table(testset: list[dict], device, smoke: bool) -> list[dic
     return rows
 
 
+FAMILY_OF = {
+    "az_s200": "AZ", "az_s50": "AZ", "az@82dk": "AZ",
+    "td_cnn_d3": "TD", "td_cnn_d1": "TD", "td_linear": "TD",
+    "minimax6": "minimax", "minimax4": "minimax", "minimax2": "minimax",
+    "heuristic": "baseline", "random": "baseline",
+}
+FAMILY_ORDER = ["AZ", "TD", "minimax", "baseline"]
+
+
+def build_master_compact_table(master_rows: list[dict]) -> list[dict]:
+    by_name = {r["agent"]: r for r in master_rows}
+    ordered = sorted(
+        by_name,
+        key=lambda n: (FAMILY_ORDER.index(FAMILY_OF.get(n, "baseline")), -(by_name[n]["elo"] or 0.0)),
+    )
+    rows = []
+    for name in ordered:
+        r = by_name[name]
+        elo_ci = f"{r['elo']:.0f} [{r['elo_ci_lo']:.0f}, {r['elo_ci_hi']:.0f}]" if r["elo"] is not None and r["elo_ci_lo"] is not None else _fmt(r["elo"])
+        rows.append(
+            {
+                "aile": FAMILY_OF.get(name, "baseline"),
+                "agent": name,
+                "omr_weak_nontrivial": r["omr_weak_nontrivial"],
+                "omr_weak_opening": r["omr_weak_opening"],
+                "omr_weak_midgame": r["omr_weak_midgame"],
+                "omr_weak_endgame": r["omr_weak_endgame"],
+                "vs_solver_p1": f"{_fmt(r['vs_solver_p1_w'])}/{_fmt(r['vs_solver_p1_d'])}/{_fmt(r['vs_solver_p1_l'])}",
+                "elo_ci": elo_ci,
+                "ms_per_move": r["ms_per_move"],
+            }
+        )
+    return rows
+
+
 def build_error_types_table(agents: list[str], src_dir: Path) -> list[dict]:
     rows = []
     for agent in agents:
@@ -259,7 +309,7 @@ def main() -> None:
     print(f"testset: {len(testset)} positions")
 
     if not args.smoke:
-        ms_per_move = parse_ms_per_move(Path("runs/m6/tournament/decision_log.txt"))
+        ms_per_move = load_ms_per_move_table()
         master_rows = build_master_table(
             cache_dir,
             labels,
@@ -272,8 +322,16 @@ def main() -> None:
             "master",
             ["agent", "omr_weak_nontrivial", "omr_strong_nontrivial", "omr_weak_opening", "omr_weak_midgame",
              "omr_weak_endgame", "total_errors", "vs_solver_p1_w", "vs_solver_p1_d", "vs_solver_p1_l",
-             "elo", "elo_ci_lo", "elo_ci_hi", "ms_per_move", "training_games", "training_wallclock_min"],
+             "elo", "elo_ci_lo", "elo_ci_hi", "ms_per_move", "ms_per_move_source", "training_games",
+             "training_wallclock_min"],
             master_rows,
+        )
+
+        write_table(
+            "master_compact",
+            ["aile", "agent", "omr_weak_nontrivial", "omr_weak_opening", "omr_weak_midgame", "omr_weak_endgame",
+             "vs_solver_p1", "elo_ci", "ms_per_move"],
+            build_master_compact_table(master_rows),
         )
 
         write_table(

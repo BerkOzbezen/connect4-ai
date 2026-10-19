@@ -7,7 +7,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.make_tables import _fmt, parse_ms_per_move, write_table  # noqa: E402
+import csv
+
+from scripts.make_tables import _fmt, build_master_compact_table, load_ms_per_move_table, write_table  # noqa: E402
 
 
 def test_fmt_handles_none_and_floats():
@@ -18,17 +20,44 @@ def test_fmt_handles_none_and_floats():
     assert _fmt("text") == "text"
 
 
-def test_parse_ms_per_move(tmp_path):
-    log = tmp_path / "decision_log.txt"
-    log.write_text(
-        "measured ms/move (GPU may be shared...):\n"
-        "  az_s200        795.79 ms/move\n"
-        "  random           0.00 ms/move\n"
-        "estimated round-robin duration at n_openings=30: 4.76 h\n",
-        encoding="utf-8",
-    )
-    ms = parse_ms_per_move(log)
-    assert ms == {"az_s200": 795.79, "random": 0.00}
+def test_load_ms_per_move_table_merges_search_scaling_and_extra(tmp_path):
+    search_scaling = tmp_path / "search_scaling.csv"
+    with search_scaling.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["family", "param", "n", "omr_weak_nontrivial", "omr_strong_nontrivial", "ms_per_move"])
+        writer.writeheader()
+        writer.writerow({"family": "minimax", "param": "6", "n": 10, "omr_weak_nontrivial": 0.9, "omr_strong_nontrivial": 0.8, "ms_per_move": 100.0})
+        writer.writerow({"family": "az_mcts", "param": "50", "n": 10, "omr_weak_nontrivial": 0.9, "omr_strong_nontrivial": 0.8, "ms_per_move": 200.0})
+
+    extra = tmp_path / "extra.csv"
+    with extra.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["agent", "ms_per_move"])
+        writer.writeheader()
+        writer.writerow({"agent": "random", "ms_per_move": 0.001})
+
+    ms = load_ms_per_move_table(search_scaling_csv=search_scaling, extra_csv=extra)
+    assert ms["minimax6"]["ms_per_move"] == 100.0
+    assert ms["az_s50"]["ms_per_move"] == 200.0
+    assert ms["random"]["ms_per_move"] == 0.001
+    assert "GPU bos" in ms["minimax6"]["source"]
+
+
+def test_build_master_compact_table_groups_by_family_and_sorts_by_elo():
+    master_rows = [
+        {"agent": "heuristic", "omr_weak_nontrivial": 0.7, "omr_weak_opening": 0.6, "omr_weak_midgame": 0.7,
+         "omr_weak_endgame": 0.8, "vs_solver_p1_w": 0, "vs_solver_p1_d": 0, "vs_solver_p1_l": 50,
+         "elo": 500.0, "elo_ci_lo": 450.0, "elo_ci_hi": 550.0, "ms_per_move": 0.02},
+        {"agent": "az_s200", "omr_weak_nontrivial": 0.93, "omr_weak_opening": 0.9, "omr_weak_midgame": 0.93,
+         "omr_weak_endgame": 0.96, "vs_solver_p1_w": 50, "vs_solver_p1_d": 0, "vs_solver_p1_l": 0,
+         "elo": 1000.0, "elo_ci_lo": 900.0, "elo_ci_hi": 1100.0, "ms_per_move": 800.0},
+        {"agent": "az_s50", "omr_weak_nontrivial": 0.91, "omr_weak_opening": 0.88, "omr_weak_midgame": 0.91,
+         "omr_weak_endgame": 0.94, "vs_solver_p1_w": 44, "vs_solver_p1_d": 5, "vs_solver_p1_l": 1,
+         "elo": 900.0, "elo_ci_lo": 820.0, "elo_ci_hi": 980.0, "ms_per_move": 230.0},
+    ]
+    rows = build_master_compact_table(master_rows)
+    assert [r["agent"] for r in rows] == ["az_s200", "az_s50", "heuristic"]
+    assert rows[0]["aile"] == "AZ"
+    assert rows[0]["elo_ci"] == "1000 [900, 1100]"
+    assert rows[0]["vs_solver_p1"] == "50/0/0"
 
 
 def test_write_table_round_trip(tmp_path, monkeypatch):

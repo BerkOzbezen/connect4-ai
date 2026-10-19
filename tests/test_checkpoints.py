@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from c4.eval.checkpoints import (
+    checkpoint_elapsed_seconds,
     checkpoint_games,
     elapsed_seconds_via_mtime,
     list_checkpoints,
@@ -57,3 +58,15 @@ def test_elapsed_seconds_via_mtime_uses_config_start_and_last_ckpt_end(tmp_path)
         ckpt.write_bytes(b"")
         os.utime(ckpt, (start + offset, start + offset))
     assert elapsed_seconds_via_mtime(tmp_path) == 90.0
+
+
+def test_checkpoint_elapsed_seconds_maps_every_checkpoint_to_its_own_mtime(tmp_path):
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("seed: 0\n", encoding="utf-8")
+    start = 1_700_000_000.0
+    os.utime(config_path, (start, start))
+    for n, offset in ((1000, 10.0), (5000, 90.0)):
+        ckpt = tmp_path / f"ckpt_{n}.pt"
+        ckpt.write_bytes(b"")
+        os.utime(ckpt, (start + offset, start + offset))
+    assert checkpoint_elapsed_seconds(tmp_path) == {1000: 10.0, 5000: 90.0}
