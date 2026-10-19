@@ -9,7 +9,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { BOARD_HALF_W, BOARD_HALF_H, BOARD_STAND_DROP } from "./board.js";
-import { buildRoom, CEILING_LAMP_BULB_Y } from "./room.js";
+import { buildRoom } from "./room.js";
 
 export const TABLE_TOP_Y = 0;
 export const BOARD_CENTER_Y = TABLE_TOP_Y + BOARD_STAND_DROP;
@@ -64,13 +64,11 @@ export function createScene(canvas) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
 
-  // -- lights ---------------------------------------------------------
-  //
-  // Two environments, toggled by setEnvironment(): "day" (sun through the
-  // window + sky/ground hemisphere fill, ceiling lamp off) and "evening"
-  // (dim dusk hemisphere + warm ceiling lamp carrying the room). The room
-  // must stay visibly a room in both -- evening is warm and moody, not
-  // pitch black.
+  // -- lights -----------------------------------------------------------
+  // Daytime only: sun through the window + a sky/ground hemisphere fill.
+
+  scene.background = new THREE.Color(0xcfe3f2);
+  scene.fog = new THREE.FogExp2(0xcfe3f2, 0.035);
 
   const hemi = new THREE.HemisphereLight(0xbfdfff, 0xcdb896, 0.9);
   scene.add(hemi);
@@ -89,39 +87,9 @@ export function createScene(canvas) {
   sun.shadow.bias = -0.0015;
   scene.add(sun, sun.target);
 
-  const ceilingLamp = new THREE.PointLight(0xffd9a0, 0, 6, 2);
-  ceilingLamp.position.set(0, TABLE_TOP_Y + CEILING_LAMP_BULB_Y, 0.2);
-  ceilingLamp.castShadow = true;
-  ceilingLamp.shadow.mapSize.set(1024, 1024);
-  scene.add(ceilingLamp);
-
   // -- room (table, chair, sofa, bookshelf, plants, rug, window, art) -----
 
   const room = buildRoom(scene, TABLE_TOP_Y);
-
-  function setEnvironment(mode) {
-    room.setEnvironment(mode);
-    if (mode === "evening") {
-      scene.background = new THREE.Color(0x0e0d10);
-      scene.fog = new THREE.FogExp2(0x0e0d10, 0.07);
-      hemi.color.set(0xffb37a);
-      hemi.groundColor.set(0x3a2a20);
-      hemi.intensity = 0.22;
-      sun.intensity = 0.3;
-      sun.color.set(0xff9d52);
-      ceilingLamp.intensity = 14;
-    } else {
-      scene.background = new THREE.Color(0xcfe3f2);
-      scene.fog = new THREE.FogExp2(0xcfe3f2, 0.035);
-      hemi.color.set(0xbfdfff);
-      hemi.groundColor.set(0xcdb896);
-      hemi.intensity = 0.9;
-      sun.intensity = 3.0;
-      sun.color.set(0xfff3dd);
-      ceilingLamp.intensity = 0;
-    }
-  }
-  setEnvironment("day");
 
   // -- camera framing -------------------------------------------------------
 
@@ -187,5 +155,5 @@ export function createScene(canvas) {
     framing = computeFraming(camera);
   });
 
-  return { scene, camera, renderer, composer, updateCamera, setEnvironment, room };
+  return { scene, camera, renderer, composer, updateCamera, room };
 }

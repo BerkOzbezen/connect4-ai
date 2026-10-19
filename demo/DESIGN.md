@@ -51,24 +51,21 @@ start_demo.ps1
 ## Sahne
 - **Gerçek dünya ölçeği (metre):** masa ~1.4×0.8 m, yükseklik 0.75 m; tahta ~0.31×0.27 m + küçük bir ayaklık; taş çapı ~3.2 cm. Her şey `board.js`/`room.js` içinde metre cinsinden tanımlı.
 - **Oda:** aydınlık, sıcak tonlu bir oturma odası. Krem duvarlar, prosedürel ahşap parke zemin, halı, ahşap masa, kanepe, kitaplık (renkli kitaplar), 2-3 saksı bitki, 2 duvar tablosu, tavandan sarkan bir lamba, büyük pencere (gökyüzü gradyanı + uzak ağaç/bina siluetleri). Masanın karşısında Deniz'in oturduğu sandalye. Tahtanın delikleri ve arkası bu odayı gösterir.
-- **Ortam (menüden seçilir, varsayılan Gündüz):**
-  - *Gündüz:* pencereden giren güçlü güneş (sıcak `DirectionalLight`, yumuşak gölge) + gök/zemin `HemisphereLight`. Tavan lambası kapalı.
-  - *Akşam:* aynı oda, turuncu gün batımı penceresi + yanan tavan lambası (sıcak `PointLight`) + loş ama HER ZAMAN görünür bir oda (asla tamamen karanlık değil).
-- **Işık (ortak):** ACES tone mapping, sRGB, hafif sis. `EffectComposer` (RenderPass + `UnrealBloomPass` + `OutputPass`) ile çok yüksek eşikli (~0.97), ince bir bloom — sadece gerçekten parlak şeyler (güneş parıltısı, kazanma vurgusu, ileride hologram) parlar; tahta/mobilya üstünde parlama OLMAMALI.
-- **Tahta:** mavi çerçeve, iki ince panel (`Shape` + delikler + `ExtrudeGeometry`, 7×6 yuva) — delikler arkaya açık, taşlar aralarında kayar. Küçük bir ayaklıkla masaya oturur. Taşlar pahlı silindirler (clearcoat'lı `MeshPhysicalMaterial`): oyuncu KIRMIZI (#d62828), yapay zeka SARI (#f6c90e) — renk, motorun oyuncu numarasına değil insan/YZ rolüne bağlıdır.
+- **Işık (sadece gündüz):** pencereden giren güçlü güneş (sıcak `DirectionalLight`, yumuşak gölge) + gök/zemin `HemisphereLight`. Ortam seçimi yok. ACES tone mapping, sRGB, hafif sis. `EffectComposer` (RenderPass + `UnrealBloomPass` + `OutputPass`) ile çok yüksek eşikli (~0.97), ince bir bloom — sadece gerçekten parlak şeyler (güneş parıltısı, kazanma vurgusu, ileride hologram) parlar; tahta/mobilya üstünde parlama OLMAMALI.
+- **Tahta:** mavi çerçeve, iki ince panel (`Shape` + delikler + `ExtrudeGeometry`, 7×6 yuva) — delikler arkaya açık, taşlar aralarında kayar; arka panelin hemen arkasında deliksiz, yarı saydam koyu bir "füme" panel (~%55 opaklık) var, böylece arkadaki her şey (Deniz, oda) soluklaşır ve boş delik hep "boş" okunur. Küçük bir ayaklıkla masaya oturur. Taşlar pahlı silindirler (clearcoat'lı `MeshPhysicalMaterial`): oyuncu KIRMIZI (#d62828), yapay zeka SARI (#f6c90e) — renk, motorun oyuncu numarasına değil insan/YZ rolüne bağlıdır.
 - **Düşme:** gerçek yerçekimiyle (9.8 m/s²) düşüş + 2 küçük sekme. Kazanma: 4 taş kendi renginde parlar (beyaza dönmez), çizgi boyunca ışık süpürmesi.
 - **Kamera:** neredeyse tam cepheden (klasik Connect Four görüntüsü) — göz, tahta merkezine yakın yükseklikte, en fazla ~4° aşağı eğimli. Tahtaya pencere oranına göre hesaplanan bir mesafede (~0.6-0.8 m) — tahta ekran yüksekliğinin ~%40-50'si, hiçbir pencere oranında kadraj dışına taşmaz. Tahtanın üstünde, karşıda oturan Deniz'in kafası ve omuzları görünür. Fareyle sınırlı/güvenli baş hareketi (fare sağa → bakış sağa, fare yukarı → bakış yukarı), çok hafif nefes salınımı. İmlecin üstünde olduğu sütun hafifçe vurgulanır.
 
 ## Oyuncunun eli (procedural, `hand.js`)
-- Stilize eldiven + kısa kazak kolu (kırmızı, oyuncunun taşlarıyla uyumlu). Ekranın sağ alt tarafından gelir; bir çapa (anchor) noktasından, Deniz'inkiyle aynı 2 kemikli IK yöntemiyle (`anim.js`), sütunun üstüne uzanır.
-- Boşta: kırmızı taşı avucunda tutar (parmaklar kapalı), dinlenme pozisyonunda.
-- Sütun üstünde gezinirken (fare ya da klavye ile) el tahtanın üst kenarının biraz üstüne, o sütunun üzerine yumuşakça kayar.
-- Tıklayınca (veya 1-7 tuşu: el önce o sütuna gider): parmaklar açılır (eklem rotasyonları), taş serbest kalır ve mevcut düşme fiziğine devredilir, el dinlenme pozisyonuna döner ve yeni taş "alır".
+- Birinci şahıs oyunlardaki gibi sadece el + kısa bilek manşeti (nötr gri-mavi, ASLA kırmızı/sarı) — uzun kol/kol kaslı yok. IK kullanmaz: dinlenme ve sütun-üstü hedef pozisyonları arasında doğrudan konum lerp'i.
+- Boşta: masada kırmızı yığının yanında, kısmen görünür, kırmızı taşı avucunda tutar (parmaklar kapalı).
+- Sütun üstünde gezinirken (fare ya da klavye ile) el tahtanın üst kenarının hemen üstüne, o sütunun üzerine yumuşakça kayar; tahta düzleminin önünde kalır, asla arkasına geçmez.
+- Tıklayınca (veya 1-7 tuşu: el önce o sütuna gider): parmaklar açılır, taş serbest kalır ve mevcut düşme fiziğine devredilir, el dinlenme pozisyonuna döner ve yeni taş "alır".
 - Masada oyuncunun önünde 21 taşlık kırmızı bir yığın var; her hamlede bir taş azalır (`board.js`'in `setupPiles`/`createPile` yardımcıları).
 
 ## Rakip karakter "Deniz" (procedural, `character.js`)
 Robot DEĞİL, Nintendo Mii / Playmobil tarzı stilize bir insan karakter (gerçekçi insan yüzü ürkütücü olur). Masanın karşısındaki sandalyede oturur; kafası ve omuzları tahtanın üstünde görünür.
-- **Gövde:** büyük yuvarlak kafa, basit kazak gövde (üzerinde sarı bir şerit — "sarı oyuncu" ipucu), omuz-dirsek eklemli kollar (`anim.js`'in 2 kemikli IK'sı ile, gerçek bone/skinning değil, iki segment doğrudan yönlendirilir), eldiven tarzı eller. Basit saç, sıcak nötr ten rengi.
+- **Gövde:** büyük yuvarlak kafa, sakin petrol yeşili kazak gövde (kırmızı/sarı YOK -- "sarı oyuncu" ipucu zaten HUD ve taş yığınından anlaşılıyor), omuz-dirsek eklemli kollar (`anim.js`'in 2 kemikli IK'sı ile, gerçek bone/skinning değil, iki segment doğrudan yönlendirilir), eldiven tarzı eller. Boşta kollar kucakta/masa altında (tahtanın deliklerinden görünmez). Pürüzsüz saç (kep + kakül), sıcak nötr ten rengi.
 - **Yüz:** hareket eden göz bebekleri (oyuncunun gezindiği sütunu veya düşünürken adayları takip eder), göz kırpma (göz kapağı ölçeklenir), kaşlar (dönme + yükseklik ile ifade), birkaç şekil arasında geçiş yapan ağız (düz, gülümseme, geniş gülümseme, üzgün, "o" şaşkın — her biri ayrı bir `ShapeGeometry`, görünürlük değiştirilerek seçilir).
 - **Durum makinesi:** boşta (nefes, aralıklı göz kırpma) → oyuncunun sırasında (gözleri sütunu takip eder) → düşünüyor (çatık kaş; `/api/agent_move` yanıtındaki `analysis`'ten en çok düşünülen 2-3 sütuna sırayla bakıp seçtiği sütunda karar kılar; toplam en az 700 ms) → hamle (kol tahtanın üstünden uzanır, sarı taş bırakılır — bu an `board.js`'in düşme fiziğini tetikler — kol geri çekilir) → tepki (kazanınca geniş gülümseme + zıplama, kaybedince üzgün sallanma, berabere nötr).
 - Masada Deniz'in önünde 21 taşlık sarı bir yığın var, hamlede bir azalır.
@@ -81,7 +78,7 @@ Robot DEĞİL, Nintendo Mii / Playmobil tarzı stilize bir insan karakter (gerç
 - Bloom ile hafif parlama, ince tarama çizgisi efekti.
 
 ## Arayüz (HTML katmanı, Türkçe)
-- **Başlangıç menüsü:** rakip kartları (isim, kısa açıklama, güç yıldızları), "Kim başlasın?" (Ben / Yapay zeka / Rastgele), "Ortam" (Gündüz / Akşam), anahtarlar: Düşünceyi göster, Solver ipucu. "Oyuna başla".
+- **Başlangıç menüsü:** rakip kartları (isim, kısa açıklama, güç yıldızları), "Kim başlasın?" (Ben / Yapay zeka / Rastgele), anahtarlar: Düşünceyi göster, Solver ipucu. "Oyuna başla".
 - **Oyun içi:** üstte skor (Sen – Deniz – Berabere), rakip adı, "Yeni oyun", "Menü".
 - **Bitiş bandı:** "Kazandın!" / "Deniz kazandı" / "Berabere!" + "Tekrar" düğmesi.
 - **Demo modu (video için):** Yapay zeka vs yapay zeka, iki rakip seçimi, hız kaydırıcısı, otomatik yeni oyun. Bu modda iki karakter yerine tek Deniz + "hayalet el" de olabilir; basit tut.

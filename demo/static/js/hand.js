@@ -1,101 +1,107 @@
-// The player's own hand: a glove + short sweater sleeve entering from the
-// screen's lower right, following the hovered column, opening its fingers
-// to release a red piece. Pure procedural geometry.
+// The player's own hand: just a hand + a short wrist cuff (no long arm/
+// sleeve), the way a first-person viewmodel would be built. Rigidly
+// repositioned between a resting pose (near the red pile) and a hover pose
+// just above/in front of the hovered column -- never behind the board
+// plane, never far above its top edge.
 
 import * as THREE from "three";
 import { colX } from "./board.js";
-import { easeInOutQuad, clamp01, solveTwoBoneIK, orientSegment } from "./anim.js";
+import { easeInOutQuad, clamp01 } from "./anim.js";
 
 const SKIN = 0xe8b894;
-const SLEEVE_COLOR = 0xb23a3a; // a warm red sweater sleeve -- matches the player's red pieces
+const CUFF_COLOR = 0x5a6b78; // neutral denim/gray -- never red or yellow
 const PIECE_COLOR = 0xd62828;
-// Two bendable segments (like Deniz's arm) instead of one rigid rod: the
-// hover target ranges from right next to the anchor to clear across the
-// board, and a single stretched segment either looks like a giant stick or
-// -- capped short -- leaves the hand floating disconnected from the sleeve.
-const UPPER_LEN = 0.28;
-const LOWER_LEN = 0.26;
-const BEND_HINT = new THREE.Vector3(0, 1, 1).normalize();
-const ZERO = new THREE.Vector3(0, 0, 0); // the anchor, in the hand's own local space
+
+// Real-world hand scale (meters): ~8.5cm palm width, ~18cm total length.
+const PALM_WIDTH = 0.085;
+const PALM_HEIGHT = 0.1;
+const FINGER_LEN = 0.075;
+
+// How far above the board's top edge / in front of its face the hand's
+// own origin (mid-palm) hovers while picking a column. Kept small -- the
+// fingers/held piece extend a further ~6-7cm above this origin, and the
+// whole hand must rise at most ~10cm above the board's top edge in total.
+const HOVER_ABOVE_BOARD = 0.005;
+const HOVER_IN_FRONT = 0.045;
 
 export class PlayerHand {
-  /** boardTopY: world Y of the board's top edge, where the hand hovers
-   * just above a column. anchor: world {x,y,z} the arm is rooted at (off
-   * in the lower-right, mostly out of frame) -- the hand never strays far
-   * from there. */
-  constructor(scene, { boardTopY, anchor }) {
+  /** boardTopY: world Y of the board's top edge. restPosition: world
+   * {x,y,z} the hand idles at (near the player's own piece pile). */
+  constructor(scene, { boardTopY, restPosition }) {
     this.boardTopY = boardTopY;
-    this.anchor = new THREE.Vector3(anchor.x, anchor.y, anchor.z);
+    this.rest = new THREE.Vector3(restPosition.x, restPosition.y, restPosition.z);
 
-    this.restLocal = new THREE.Vector3(0.03, 0.05, -0.22); // relative to anchor
     this.group = new THREE.Group();
-    this.group.position.copy(this.anchor);
     scene.add(this.group);
 
-    this._buildSleeve();
     this._buildHand();
 
-    this._handLocal = this.restLocal.clone();
-    this._targetLocal = this.restLocal.clone();
+    this._current = this.rest.clone();
+    this._target = this.rest.clone();
+    this.group.position.copy(this._current);
     this._setFingers(0); // closed, holding a piece
-    this._updateVisual();
-  }
-
-  _buildSleeve() {
-    const sleeveMat = new THREE.MeshStandardMaterial({ color: SLEEVE_COLOR, roughness: 0.75 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.8 });
-    this.upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 1, 4, 8), sleeveMat);
-    this.lowerArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, 1, 4, 8), skinMat);
-    this.upperArm.castShadow = true;
-    this.lowerArm.castShadow = true;
-    this.group.add(this.upperArm, this.lowerArm);
   }
 
   _buildHand() {
-    this.handGroup = new THREE.Group();
-    this.group.add(this.handGroup);
-
     const skinMat = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.8 });
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 8), skinMat);
-    palm.scale.set(1.1, 0.75, 1.2);
-    palm.castShadow = true;
-    this.handGroup.add(palm);
 
+    // Short cuff at the wrist -- a band, not a sleeve/arm reaching offscreen.
+    const cuffMat = new THREE.MeshStandardMaterial({ color: CUFF_COLOR, roughness: 0.8 });
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.035, 14), cuffMat);
+    cuff.position.y = -PALM_HEIGHT / 2 - 0.012;
+    cuff.castShadow = true;
+    this.group.add(cuff);
+
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(PALM_WIDTH / 2, 12, 8), skinMat);
+    palm.scale.set(1, PALM_HEIGHT / PALM_WIDTH, 0.75);
+    palm.castShadow = true;
+    this.group.add(palm);
+
+    // Fingers wrap from behind (-Z, away from the camera) over the top;
+    // the thumb presses the piece from the front (+Z, camera side) -- so
+    // the piece reads as held upright and facing the viewer, like the
+    // board's own pieces.
     this.fingers = [];
-    const fingerPositions = [-0.022, -0.0075, 0.0075, 0.022];
-    for (const fx of fingerPositions) {
+    const fingerXs = [-0.021, -0.007, 0.007, 0.021];
+    for (const fx of fingerXs) {
       const pivot = new THREE.Group();
-      pivot.position.set(fx, 0.01, 0.028);
-      this.handGroup.add(pivot);
-      const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.007, 0.034, 4, 6), skinMat);
-      finger.position.y = 0.02;
+      pivot.position.set(fx, PALM_HEIGHT * 0.3, -0.012);
+      this.group.add(pivot);
+      const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, FINGER_LEN * 0.55, 4, 6), skinMat);
+      finger.position.y = FINGER_LEN * 0.3;
       finger.castShadow = true;
       pivot.add(finger);
       this.fingers.push(pivot);
     }
 
     const thumbPivot = new THREE.Group();
-    thumbPivot.position.set(0.034, 0.005, 0.01);
-    thumbPivot.rotation.z = -Math.PI / 3;
-    this.handGroup.add(thumbPivot);
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.026, 4, 6), skinMat);
+    thumbPivot.position.set(0.028, -0.01, 0.048);
+    thumbPivot.rotation.z = -Math.PI / 3.4;
+    this.group.add(thumbPivot);
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.01, 0.024, 4, 6), skinMat);
     thumb.position.y = 0.016;
     thumbPivot.add(thumb);
     this.fingers.push(thumbPivot);
 
+    // The held piece: a flat disc facing the camera, exactly like a board
+    // piece standing in its slot (rotateX below points its round faces
+    // along +-Z, not the cylinder's default +-Y).
     this.piece = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.015, 0.015, 0.01, 20),
+      new THREE.CylinderGeometry(0.016, 0.016, 0.012, 20),
       new THREE.MeshPhysicalMaterial({ color: PIECE_COLOR, roughness: 0.3, clearcoat: 0.5 })
     );
     this.piece.rotation.x = Math.PI / 2;
-    this.piece.position.set(0, 0.012, 0.012);
-    this.handGroup.add(this.piece);
+    // In front of the palm's own front surface (sphere radius*zScale ~=
+    // 0.032) so it actually reads as held in front of the hand, not
+    // swallowed inside the palm mesh.
+    this.piece.position.set(0, PALM_HEIGHT * 0.15, 0.038);
+    this.group.add(this.piece);
   }
 
   _setFingers(openAmount) {
-    // 0 = curled over the held piece, 1 = fully open/spread.
+    // 0 = curled over the held piece, 1 = open/spread to release it.
     for (let i = 0; i < this.fingers.length - 1; i++) {
-      this.fingers[i].rotation.x = -0.9 + openAmount * 1.3;
+      this.fingers[i].rotation.x = -1.1 + openAmount * 1.5;
     }
     const thumb = this.fingers[this.fingers.length - 1];
     thumb.rotation.y = -openAmount * 0.9;
@@ -103,13 +109,14 @@ export class PlayerHand {
 
   // -- public API ---------------------------------------------------------
 
-  /** col: hovered column (0..6) or null for the resting position. */
+  /** col: hovered column (0..6) or null for the resting position. The
+   * target always stays in front of the board's face (+Z) and only a few
+   * centimeters above its top edge -- never behind the panels, never up
+   * near Deniz's head. */
   setHoverColumn(col) {
     if (this._dropping) return;
-    this._targetLocal =
-      col === null
-        ? this.restLocal
-        : new THREE.Vector3(colX(col) - this.anchor.x, this.boardTopY - this.anchor.y + 0.04, -this.anchor.z + 0.015);
+    this._target =
+      col === null ? this.rest : new THREE.Vector3(colX(col), this.boardTopY + HOVER_ABOVE_BOARD, HOVER_IN_FRONT);
   }
 
   /** Opens the fingers, releases the piece (caller drives the actual physics
@@ -138,12 +145,12 @@ export class PlayerHand {
   _returnToRest() {
     const t0 = performance.now();
     const duration = 420;
-    const startLocal = this._handLocal.clone();
+    const startPos = this._current.clone();
     const step = () => {
       const t = clamp01((performance.now() - t0) / duration);
       const eased = easeInOutQuad(t);
-      this._handLocal.lerpVectors(startLocal, this.restLocal, eased);
-      this._updateVisual();
+      this._current.lerpVectors(startPos, this.rest, eased);
+      this.group.position.copy(this._current);
       if (t < 1) {
         requestAnimationFrame(step);
       } else {
@@ -155,18 +162,10 @@ export class PlayerHand {
     step();
   }
 
-  _updateVisual() {
-    const anchorLocal = ZERO;
-    const elbow = solveTwoBoneIK(anchorLocal, this._handLocal, UPPER_LEN, LOWER_LEN, BEND_HINT);
-    orientSegment(this.upperArm, anchorLocal, elbow);
-    orientSegment(this.lowerArm, elbow, this._handLocal);
-    this.handGroup.position.copy(this._handLocal);
-  }
-
   update(dt) {
     if (!this._dropping) {
-      this._handLocal.lerp(this._targetLocal, 1 - Math.exp(-8 * dt));
+      this._current.lerp(this._target, 1 - Math.exp(-8 * dt));
+      this.group.position.copy(this._current);
     }
-    this._updateVisual();
   }
 }

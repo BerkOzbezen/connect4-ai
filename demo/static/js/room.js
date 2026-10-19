@@ -2,9 +2,7 @@
 // bookshelf, potted plants, rug, a big window, wall art, a ceiling pendant
 // lamp, and an empty chair across the table (reserved for the robot
 // opponent in M8.3). Everything here is procedural geometry + canvas
-// textures -- no external assets. Two environments ("day"/"evening") are
-// supported via setEnvironment(); the room itself must stay visibly a room
-// in both -- only demo/js/scene.js's lights decide how brightly it's lit.
+// textures -- no external assets.
 
 import * as THREE from "three";
 import { BOARD_HALF_W } from "./board.js";
@@ -22,9 +20,6 @@ const CEILING_Y = FLOOR_Y + 2.6;
 // the camera -- close enough that its arm can plausibly reach the board.
 export const CHAIR_Z = -0.42;
 export const CHAIR_SEAT_Y = FLOOR_Y + 0.46;
-// Table-top-relative Y of the ceiling pendant's bulb (see buildCeilingLamp)
-// -- scene.js positions its matching PointLight here.
-export const CEILING_LAMP_BULB_Y = CEILING_Y - 0.53;
 const BACK_WALL_Z = -2.6;
 const LEFT_WALL_X = -2.2;
 const RIGHT_WALL_X = 2.2;
@@ -100,60 +95,43 @@ function rugTexture() {
   });
 }
 
-function skyTexture(mode) {
+function skyTexture() {
   return canvasTexture(256, (ctx, size) => {
     const horizon = size * 0.62;
 
     const grad = ctx.createLinearGradient(0, 0, 0, horizon);
-    if (mode === "evening") {
-      grad.addColorStop(0, "#2a2550");
-      grad.addColorStop(0.5, "#aa5a6a");
-      grad.addColorStop(1, "#e8945a");
-    } else {
-      grad.addColorStop(0, "#5fa8e8");
-      grad.addColorStop(1, "#bfe0f5");
-    }
+    grad.addColorStop(0, "#5fa8e8");
+    grad.addColorStop(1, "#bfe0f5");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, horizon);
 
-    // sun / sun glow, low enough to sit near the horizon in both modes
-    const sunY = mode === "evening" ? horizon * 0.85 : horizon * 0.3;
+    // sun / sun glow, low enough to sit near the horizon
+    const sunY = horizon * 0.3;
     const sunX = size * 0.26;
-    const sunColor = mode === "evening" ? "255,205,150" : "255,252,235";
     const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, size * 0.2);
-    glow.addColorStop(0, `rgba(${sunColor},0.9)`);
-    glow.addColorStop(1, `rgba(${sunColor},0)`);
+    glow.addColorStop(0, "rgba(255,252,235,0.9)");
+    glow.addColorStop(1, "rgba(255,252,235,0)");
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, size, horizon);
 
-    // soft clouds (day only -- at dusk these would just muddy the gradient)
-    if (mode !== "evening") {
-      ctx.fillStyle = "rgba(255,255,255,0.75)";
-      const clouds = [
-        [0.62, 0.18, 0.1],
-        [0.78, 0.24, 0.07],
-        [0.15, 0.4, 0.08],
-        [0.4, 0.12, 0.06],
-      ];
-      for (const [cx, cy, cr] of clouds) {
-        for (let i = 0; i < 3; i++) {
-          ctx.beginPath();
-          ctx.ellipse(
-            size * cx + i * size * cr * 0.7,
-            size * cy,
-            size * cr,
-            size * cr * 0.55,
-            0,
-            0,
-            Math.PI * 2
-          );
-          ctx.fill();
-        }
+    // soft clouds
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    const clouds = [
+      [0.62, 0.18, 0.1],
+      [0.78, 0.24, 0.07],
+      [0.15, 0.4, 0.08],
+      [0.4, 0.12, 0.06],
+    ];
+    for (const [cx, cy, cr] of clouds) {
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.ellipse(size * cx + i * size * cr * 0.7, size * cy, size * cr, size * cr * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
     // faint distant buildings, then rounded tree/hill silhouettes in front
-    ctx.fillStyle = mode === "evening" ? "#241522" : "#9fb3c8";
+    ctx.fillStyle = "#9fb3c8";
     let bx = 0;
     while (bx < size) {
       const bw = size * (0.05 + Math.random() * 0.05);
@@ -162,7 +140,7 @@ function skyTexture(mode) {
       bx += bw + size * 0.02;
     }
 
-    ctx.fillStyle = mode === "evening" ? "#1c1220" : "#4f7a4f";
+    ctx.fillStyle = "#4f7a4f";
     ctx.fillRect(0, horizon, size, size - horizon);
     let tx = -size * 0.03;
     while (tx < size) {
@@ -382,16 +360,13 @@ function buildRug(root) {
 }
 
 function buildWindow(root) {
-  const dayTex = skyTexture("day");
-  const eveningTex = skyTexture("evening");
-
   // `map` alone (no emissiveMap) -- stacking the same bright-sky texture as
   // BOTH the lit diffuse color and an unlit emissive glow double-exposes
   // the sky, which bloom then smears into a washed-out white blob over the
   // silhouette. A flat, modest emissive keeps the pane looking sunlit
   // without re-adding the texture on top of itself.
   const glowMat = new THREE.MeshStandardMaterial({
-    map: dayTex,
+    map: skyTexture(),
     emissive: 0xffffff,
     emissiveIntensity: 0.12,
     roughness: 0.6,
@@ -409,14 +384,6 @@ function buildWindow(root) {
   group.position.set(0.55, 1.35, BACK_WALL_Z + 0.03);
   for (const child of group.children) child.receiveShadow = true;
   root.add(group);
-
-  return {
-    setEnvironment(mode) {
-      glowMat.map = mode === "evening" ? eveningTex : dayTex;
-      glowMat.emissiveIntensity = mode === "evening" ? 0.25 : 0.12;
-      glowMat.needsUpdate = true;
-    },
-  };
 }
 
 function buildWallArt(root, x, y, z, rotationY, tint) {
@@ -522,14 +489,9 @@ export function buildRoom(scene, tableTopY) {
   buildPlant(root, RIGHT_WALL_X - 0.3, BACK_WALL_Z + 0.5, 0.9);
   buildPlant(root, BOARD_HALF_W + 1.0, TABLE_CENTER_Z - 0.3, 1.0);
   buildCeilingLamp(root);
-  buildWallArt(root, RIGHT_WALL_X - 0.02, 1.5, TABLE_CENTER_Z - 0.5, -Math.PI / 2, 0x8a6a4a);
+  buildWallArt(root, RIGHT_WALL_X - 0.02, 1.5, TABLE_CENTER_Z - 0.5, -Math.PI / 2, 0x6a7a6a);
   buildWallArt(root, RIGHT_WALL_X - 0.02, 1.5, TABLE_CENTER_Z + 0.6, -Math.PI / 2, 0x4a6a8a);
-  const window_ = buildWindow(root);
+  buildWindow(root);
 
-  return {
-    update() {},
-    setEnvironment(mode) {
-      window_.setEnvironment(mode);
-    },
-  };
+  return { update() {} };
 }

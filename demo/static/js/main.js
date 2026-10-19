@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { createScene, TABLE_TOP_Y, BOARD_CENTER_Y } from "./scene.js";
-import { BoardView, COLS, BOARD_HALF_H, colX } from "./board.js";
+import { BoardView, COLS, ROWS, BOARD_HALF_H, BOARD_HALF_W, colX, rowY, HOLE_RADIUS } from "./board.js";
 import { CHAIR_Z, TABLE_CENTER_Z, TABLE_DEPTH } from "./room.js";
 import { Character } from "./character.js";
 import { PlayerHand } from "./hand.js";
@@ -15,7 +15,7 @@ const AI_THINK_MIN_MS = 700;
 const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 
 const canvas = document.getElementById("scene-canvas");
-const { scene, camera, composer, updateCamera, setEnvironment, room } = createScene(canvas);
+const { scene, camera, composer, updateCamera, room } = createScene(canvas);
 const boardView = new BoardView(scene, { tableTopY: TABLE_TOP_Y });
 
 const BOARD_TOP_Y = BOARD_CENTER_Y + BOARD_HALF_H;
@@ -23,25 +23,48 @@ const BOARD_TOP_Y = BOARD_CENTER_Y + BOARD_HALF_H;
 const character = new Character(scene, {
   boardTopY: BOARD_TOP_Y,
   boardCenterY: BOARD_CENTER_Y,
-  // Anchored at table height, not literal seat height: the body's local
-  // y=0..0.3ish torso then naturally lands head/shoulders above the board
-  // from this near-head-on camera, with the lap/chair hidden behind the
-  // table exactly like a real photo of someone sitting across a table.
-  seatPosition: { x: 0, y: TABLE_TOP_Y, z: CHAIR_Z },
+  // Raised 8cm above table height (not literal seat height): this clears the
+  // whole face -- down to the chin -- above the board's top edge with a real
+  // margin, with shoulders just peeking over the board like a real photo of
+  // someone sitting across a table from it. The lap/chair stay hidden behind
+  // the table either way.
+  seatPosition: { x: 0, y: TABLE_TOP_Y + 0.08, z: CHAIR_Z },
 });
 
 const hand = new PlayerHand(scene, {
   boardTopY: BOARD_TOP_Y,
-  // Close to the camera, so perspective amplifies both position and size a
-  // lot more than it would at the board's distance -- keep offsets modest
-  // and the geometry itself small (see hand.js) or it dominates the frame.
-  anchor: { x: colX(6) + 0.1, y: TABLE_TOP_Y + 0.05, z: TABLE_CENTER_Z + 0.15 },
+  // Idles on the table next to the red pile, lower-right of frame.
+  restPosition: { x: colX(6) + 0.24, y: TABLE_TOP_Y + 0.07, z: TABLE_CENTER_Z + TABLE_DEPTH / 2 - 0.2 },
 });
 
 boardView.setupPiles({
   human: { x: colX(6) + 0.3, y: TABLE_TOP_Y + 0.002, z: TABLE_CENTER_Z + TABLE_DEPTH / 2 - 0.22 },
   ai: { x: colX(0) - 0.2, y: TABLE_TOP_Y + 0.002, z: TABLE_CENTER_Z - TABLE_DEPTH / 2 + 0.14 },
 });
+
+// Persistent hook for automated visual-regression checks (headless
+// Playwright scripts): screen-projecting the board's top edge / Deniz's
+// face points / the hand's bounding box, scanning what's visible behind
+// the board for stray red/yellow hues, etc. Inert unless ?debug=1.
+if (DEBUG) {
+  window.__debug = {
+    THREE,
+    scene,
+    camera,
+    boardView,
+    character,
+    hand,
+    BOARD_TOP_Y,
+    BOARD_HALF_W,
+    BOARD_HALF_H,
+    COLS,
+    ROWS,
+    colX,
+    rowY,
+    HOLE_RADIUS,
+    canvas,
+  };
+}
 
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
@@ -87,7 +110,6 @@ async function init() {
 function startNewGame() {
   const agentId = ui.getSelectedAgentId();
   const starter = ui.getStarterChoice();
-  setEnvironment(ui.getEnvironmentChoice());
 
   let humanStarts;
   if (starter === "me") humanStarts = true;

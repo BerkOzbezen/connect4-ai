@@ -18,14 +18,28 @@ import { solveTwoBoneIK, orientSegment, easeInOutQuad, Timer, clamp01 } from "./
 
 const SKIN = 0xe8b894;
 const HAIR = 0x4a3222;
-const SWEATER = 0x4f7f8f;
-const SWEATER_STRIPE = 0xf6c90e; // yellow hint: Deniz plays yellow
+// Deliberately NOT red or yellow -- those are reserved for the pieces, and
+// Deniz's own sweater is visible through the board's holes at this scale.
+// A calm petrol green stays clearly distinct from both piece colors.
+const SWEATER = 0x2d5a4f;
 const MOUTH_COLOR = 0x6b3a2e;
 
 const UPPER_ARM_LEN = 0.3;
 const LOWER_ARM_LEN = 0.28;
 const SHOULDER_X = 0.1;
-const SHOULDER_Y = 0.34;
+const SHOULDER_Y = 0.3;
+
+/** Resting-hand offset from the shoulder, in the character's own local
+ * space. Deliberately far below the table-top plane (not just below the
+ * shoulder) -- a hand merely "a bit lower" still lands just above the
+ * table, in clear view beside the board and visible through its holes
+ * (both are governed by screen-space alignment, not depth). Dropped into
+ * the lap like this, the tabletop itself occludes it from the near-head-on
+ * camera, exactly like a real photo of someone with their hands below the
+ * table. */
+function REST_ARM_OFFSET(side) {
+  return new THREE.Vector3(side * 0.1, -0.5, 0.02);
+}
 
 function segmentMesh(radius, material) {
   const geo = new THREE.CapsuleGeometry(radius, 1, 4, 8);
@@ -106,22 +120,19 @@ export class Character {
     torso.castShadow = true;
     this.group.add(torso);
 
-    const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(0.285, 0.045, 0.172),
-      new THREE.MeshStandardMaterial({ color: SWEATER_STRIPE, roughness: 0.7 })
-    );
-    stripe.position.y = 0.22;
-    this.group.add(stripe);
-
     const neck = new THREE.Mesh(
       new THREE.CylinderGeometry(0.035, 0.04, 0.05, 10),
       new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.8 })
     );
-    neck.position.y = 0.22;
+    neck.position.y = 0.26;
     this.group.add(neck);
 
+    // Raised well clear of the torso: from the near-head-on camera, the
+    // board's top edge sits close to this height, so the whole face (down
+    // to the chin/mouth) needs a real margin above it or it reads through
+    // the holes instead of over the top of the board.
     this.headGroup = new THREE.Group();
-    this.headGroup.position.y = 0.37;
+    this.headGroup.position.y = 0.42;
     this.group.add(this.headGroup);
 
     const head = new THREE.Mesh(
@@ -131,16 +142,18 @@ export class Character {
     head.castShadow = true;
     this.headGroup.add(head);
 
+    // Smooth hair: one cap (top/back/sides) + one fringe band (forehead) --
+    // not a scatter of separate balls.
     const hairMat = new THREE.MeshStandardMaterial({ color: HAIR, roughness: 0.6 });
-    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.136, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
-    hairBack.rotation.x = Math.PI;
-    hairBack.position.set(0, 0.05, -0.01);
-    this.headGroup.add(hairBack);
-    for (let i = -1; i <= 1; i++) {
-      const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), hairMat);
-      fringe.position.set(i * 0.045, 0.1, 0.1);
-      this.headGroup.add(fringe);
-    }
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.137, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.64), hairMat);
+    hairCap.rotation.x = Math.PI;
+    hairCap.position.set(0, 0.05, -0.01);
+    this.headGroup.add(hairCap);
+
+    const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.078, 14, 10), hairMat);
+    fringe.scale.set(1, 0.5, 0.55);
+    fringe.position.set(0, 0.095, 0.095);
+    this.headGroup.add(fringe);
   }
 
   _buildArms() {
@@ -163,7 +176,14 @@ export class Character {
       hand.add(thumb);
       this.group.add(hand);
 
-      this.arms[side] = { shoulder, upper, lower, hand, restElbowHint: new THREE.Vector3(0, -1, side * 0.3).normalize() };
+      // Bowed strongly outward (not just downward): the idle arm swings from
+      // shoulder to lap almost vertically, and the shoulder itself sits
+      // within the board's own column span -- a straight-down elbow would
+      // cross behind the board's hole grid along the way and peek through.
+      // Bowing the elbow out past the board's half-width keeps the whole
+      // forearm outside every hole's line of sight, not just the hand's
+      // final resting spot.
+      this.arms[side] = { shoulder, upper, lower, hand, restElbowHint: new THREE.Vector3(side * 0.5, -0.75, 0.15).normalize() };
     }
     this.activeArmSide = 1;
     this._poseArmsRest();
@@ -289,6 +309,11 @@ export class Character {
     this.state = "thinking";
     this._setBrows(0.35, -0.006);
     this._setMouth("neutral");
+    // A hand-to-chin pose would sit level with the torso, well below the
+    // board's top edge, and be invisible from this near-head-on camera --
+    // a slight head tilt reads as "thinking" without needing a pose nobody
+    // would see.
+    this.headGroup.rotation.z = 0.09;
     this._scanCols = legalCols && legalCols.length ? legalCols : [3];
     this._scanIndex = 0;
     this._scanTimer.start(0.4);
@@ -321,7 +346,7 @@ export class Character {
   _poseArmsRest() {
     for (const side of [-1, 1]) {
       const arm = this.arms[side];
-      const target = arm.shoulder.clone().add(new THREE.Vector3(side * 0.02, -0.26, 0.08));
+      const target = arm.shoulder.clone().add(REST_ARM_OFFSET(side));
       const elbow = solveTwoBoneIK(arm.shoulder, target, UPPER_ARM_LEN, LOWER_ARM_LEN, arm.restElbowHint);
       this._applyArmPose(side, elbow, target);
     }
@@ -339,12 +364,34 @@ export class Character {
     arm.hand.position.copy(handLocal);
   }
 
+  /** Debug-only: snaps the active arm straight to full reach extension for
+   * `col` with no animation -- for deterministic screenshot verification,
+   * where racing the timed reachAndRelease()/retract() animation against
+   * screenshot capture is flaky (data updates a render tick before the
+   * canvas actually paints it). */
+  debugPoseReachFull(col) {
+    // update() re-applies _poseArmsRest() every frame while state is
+    // "idle" -- without this, the pose set below is overwritten before the
+    // next render.
+    this.state = "moving";
+    const side = this.activeArmSide;
+    const target = new THREE.Vector3(
+      colX(col) - this.group.position.x,
+      this.boardTopY - this.group.position.y + 0.05,
+      -this.group.position.z + 0.02
+    );
+    const elbowHint = new THREE.Vector3(0, 1, -1).normalize();
+    const elbow = solveTwoBoneIK(this.arms[side].shoulder, target, UPPER_ARM_LEN, LOWER_ARM_LEN, elbowHint);
+    this._applyArmPose(side, elbow, target);
+  }
+
   /** Reach the active arm over the board to `col` and release the piece.
    * Resolves the instant the piece should start falling (board.js's own
    * drop physics takes over from there); the retract keeps animating on
    * its own afterwards without needing to be awaited. */
   reachAndRelease(col) {
     this.state = "moving";
+    this.headGroup.rotation.z = 0;
     this.watchColumnDuringThinking(col);
     this._setMouth("neutral");
     this._setBrows(0.1, 0);
@@ -363,7 +410,7 @@ export class Character {
       const step = () => {
         const t = clamp01((performance.now() - t0) / 1000 / reachDuration);
         const eased = easeInOutQuad(t);
-        const rest = this.arms[side].shoulder.clone().add(new THREE.Vector3(side * 0.02, -0.26, 0.08));
+        const rest = this.arms[side].shoulder.clone().add(REST_ARM_OFFSET(side));
         const handLocal = rest.clone().lerp(target, eased);
         const elbow = solveTwoBoneIK(this.arms[side].shoulder, handLocal, UPPER_ARM_LEN, LOWER_ARM_LEN, elbowHint);
         this._applyArmPose(side, elbow, handLocal);
@@ -381,7 +428,7 @@ export class Character {
   _retract(side) {
     const retractDuration = 0.45;
     const t0 = performance.now();
-    const target = this.arms[side].shoulder.clone().add(new THREE.Vector3(side * 0.02, -0.26, 0.08));
+    const target = this.arms[side].shoulder.clone().add(REST_ARM_OFFSET(side));
     const startLocal = this.arms[side].hand.position.clone();
     const elbowHint = this.arms[side].restElbowHint;
     const step = () => {

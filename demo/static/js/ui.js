@@ -56,10 +56,6 @@ export function getStarterChoice() {
   return document.querySelector('input[name="starter"]:checked').value;
 }
 
-export function getEnvironmentChoice() {
-  return document.querySelector('input[name="environment"]:checked').value;
-}
-
 export function onStartGame(callback) {
   startBtn.addEventListener("click", callback);
 }

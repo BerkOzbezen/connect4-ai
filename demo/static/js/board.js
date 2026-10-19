@@ -39,9 +39,13 @@ export function colX(col) {
   return (col - (COLS - 1) / 2) * CELL;
 }
 
-function rowY(row) {
+/** World-local Y of a row's center (0-based, 0 = bottom row). Exported
+ * alongside colX for the same reason (and for debug/verification tooling). */
+export function rowY(row) {
   return (row - (ROWS - 1) / 2) * CELL;
 }
+
+export const HOLE_RADIUS = HOLE_R;
 
 function roundedRectShape(halfW, halfH, r) {
   const shape = new THREE.Shape();
@@ -110,6 +114,7 @@ export class BoardView {
     scene.add(this.group);
 
     this._buildPanels();
+    this._buildSmokeBacking();
     this._buildStand();
     this._buildHighlights();
     this._buildHoverPlane();
@@ -166,6 +171,25 @@ export class BoardView {
       panel.receiveShadow = true;
       this.group.add(panel);
     }
+  }
+
+  /** A solid, unholed, dark translucent pane just behind the back panel.
+   * The holes stay genuinely open (you still see depth/motion through
+   * them), but whatever is visible beyond -- Deniz's sweater, the room --
+   * is muted and darkened by this veil instead of reading at full
+   * brightness/saturation, so an empty hole never gets mistaken for a
+   * piece. */
+  _buildSmokeBacking() {
+    const geo = new THREE.PlaneGeometry(BOARD_HALF_W * 2, BOARD_HALF_H * 2);
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x121417,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const panel = new THREE.Mesh(geo, material);
+    panel.position.z = -PANEL_GAP / 2 - PANEL_THICK - 0.012;
+    this.group.add(panel);
   }
 
   _buildStand() {
