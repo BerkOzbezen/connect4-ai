@@ -1,7 +1,8 @@
-// The 3D board: frame with holes, falling pieces, column hover highlight,
-// and the win-line glow. No game rules live here -- board.js only knows how
-// to place/animate pieces at (col, row) slots; main.js decides where those
-// come from.
+// The 3D board: two thin panels (front/back) with aligned holes so the room
+// behind is visible through them, falling pieces that slide in the gap
+// between the panels, column hover highlight, and the win-line glow.
+// No game rules live here -- board.js only knows how to place/animate
+// pieces at (col, row) slots; main.js decides where those come from.
 
 import * as THREE from "three";
 
@@ -13,13 +14,18 @@ const HOLE_R = 0.42;
 const PIECE_R = 0.38;
 const PIECE_THICK = 0.22;
 const FRAME_MARGIN = 0.55;
-const FRAME_THICK = 0.4;
+const PANEL_THICK = 0.1;
+const PANEL_GAP = 0.3; // pieces (0.22 thick) slide in this gap, between the two panels
+const STAND_HEIGHT = 0.32;
 const GRAVITY = -30;
 const BOUNCE_DAMPING = 0.38;
 const MAX_BOUNCES = 2;
 
 export const BOARD_HALF_W = (COLS * CELL) / 2 + FRAME_MARGIN;
 export const BOARD_HALF_H = (ROWS * CELL) / 2 + FRAME_MARGIN;
+// How far below the board's own origin its stand's feet reach -- callers
+// that want the board resting on a table add this to the table-top Y.
+export const BOARD_STAND_DROP = BOARD_HALF_H + STAND_HEIGHT;
 
 function colX(col) {
   return (col - (COLS - 1) / 2) * CELL;
@@ -43,7 +49,7 @@ function roundedRectShape(halfW, halfH, r) {
   return shape;
 }
 
-function createFrameGeometry() {
+function holedPanelShape() {
   const shape = roundedRectShape(BOARD_HALF_W, BOARD_HALF_H, 0.35);
   for (let c = 0; c < COLS; c++) {
     for (let r = 0; r < ROWS; r++) {
@@ -52,15 +58,22 @@ function createFrameGeometry() {
       shape.holes.push(hole);
     }
   }
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: FRAME_THICK,
+  return shape;
+}
+
+/** Extrudes the holed rounded-rect shape and shifts it along Z so it spans
+ * exactly [zFront, zFront - PANEL_THICK] (extrusion always grows from z=0
+ * towards +Z, so panels behind the camera need a negative shift). */
+function createPanelGeometry(zFront) {
+  const geo = new THREE.ExtrudeGeometry(holedPanelShape(), {
+    depth: PANEL_THICK,
     bevelEnabled: true,
-    bevelThickness: 0.05,
-    bevelSize: 0.05,
+    bevelThickness: 0.035,
+    bevelSize: 0.035,
     bevelSegments: 2,
     curveSegments: 20,
   });
-  geo.translate(0, 0, -FRAME_THICK / 2);
+  geo.translate(0, 0, zFront - PANEL_THICK);
   return geo;
 }
 
@@ -81,19 +94,42 @@ function createPieceGeometry() {
 }
 
 export class BoardView {
-  constructor(scene) {
+  /** tableTopY: world Y of the table surface the board's stand rests on. */
+  constructor(scene, { tableTopY = 0 } = {}) {
     this.scene = scene;
     this.group = new THREE.Group();
+    this.group.position.y = tableTopY + BOARD_STAND_DROP;
     scene.add(this.group);
 
-    this._buildFrame();
-    this._buildLegs();
+    this._buildPanels();
+    this._buildStand();
     this._buildHighlights();
     this._buildHoverPlane();
 
     this.pieceGeometry = createPieceGeometry();
-    this.redMaterial = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.08 });
-    this.yellowMaterial = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.35, metalness: 0.08 });
+    // A small self-emissive baseline (own color, not white -- see
+    // highlightWin) keeps pieces readable even in the unlit side of the
+    // board under the single dramatic lamp; with a purely lit PBR material
+    // a piece a few columns from the lamp gets essentially zero incident
+    // light and renders indistinguishable from the black background.
+    this.redMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0xd62828,
+      emissive: 0xd62828,
+      emissiveIntensity: 0.22,
+      roughness: 0.3,
+      metalness: 0.05,
+      clearcoat: 0.6,
+      clearcoatRoughness: 0.25,
+    });
+    this.yellowMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0xf6c90e,
+      emissive: 0xf6c90e,
+      emissiveIntensity: 0.22,
+      roughness: 0.3,
+      metalness: 0.05,
+      clearcoat: 0.6,
+      clearcoatRoughness: 0.25,
+    });
 
     this.piecesGroup = new THREE.Group();
     this.group.add(this.piecesGroup);
@@ -102,26 +138,34 @@ export class BoardView {
     this.falling = [];
     this.glowing = [];
     this._glowClock = 0;
+    this._winSweepMesh = null;
+    this._winSweepT = 0;
+
+    /** Set by main.js: called with a 0..1 impact intensity whenever a piece
+     * touches down (initial landing or a bounce), for the "tık" sound. */
+    this.onImpact = null;
   }
 
-  _buildFrame() {
+  _buildPanels() {
     const material = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.5, metalness: 0.25 });
-    const frame = new THREE.Mesh(createFrameGeometry(), material);
-    frame.castShadow = true;
-    frame.receiveShadow = true;
-    this.group.add(frame);
+    const front = new THREE.Mesh(createPanelGeometry(PANEL_GAP / 2 + PANEL_THICK), material);
+    const back = new THREE.Mesh(createPanelGeometry(-PANEL_GAP / 2), material);
+    for (const panel of [front, back]) {
+      panel.castShadow = true;
+      panel.receiveShadow = true;
+      this.group.add(panel);
+    }
   }
 
-  _buildLegs() {
-    const legMaterial = new THREE.MeshStandardMaterial({ color: 0x1e3a6e, roughness: 0.6, metalness: 0.2 });
-    const legHeight = 1.6;
-    const legGeo = new THREE.CylinderGeometry(0.12, 0.12, legHeight, 12);
-    for (const sign of [-1, 1]) {
-      const leg = new THREE.Mesh(legGeo, legMaterial);
-      leg.position.set(sign * (BOARD_HALF_W - 0.3), -BOARD_HALF_H - legHeight / 2, 0);
-      leg.castShadow = true;
-      this.group.add(leg);
-    }
+  _buildStand() {
+    const material = new THREE.MeshStandardMaterial({ color: 0x1e3a6e, roughness: 0.6, metalness: 0.2 });
+    const depth = PANEL_GAP + 2 * PANEL_THICK + 0.1;
+    const geo = new THREE.BoxGeometry(BOARD_HALF_W * 1.8, STAND_HEIGHT, depth);
+    const stand = new THREE.Mesh(geo, material);
+    stand.position.set(0, -BOARD_HALF_H - STAND_HEIGHT / 2, 0);
+    stand.castShadow = true;
+    stand.receiveShadow = true;
+    this.group.add(stand);
   }
 
   _buildHighlights() {
@@ -135,7 +179,8 @@ export class BoardView {
         depthWrite: false,
       });
       const mesh = new THREE.Mesh(geo, material);
-      mesh.position.set(colX(c), 0, FRAME_THICK / 2 + 0.03);
+      mesh.position.set(colX(c), 0, PANEL_GAP / 2 + PANEL_THICK + 0.03);
+      mesh.visible = false;
       this.group.add(mesh);
       this.highlights.push(mesh);
     }
@@ -145,7 +190,7 @@ export class BoardView {
     const geo = new THREE.PlaneGeometry(BOARD_HALF_W * 2, BOARD_HALF_H * 2);
     const material = new THREE.MeshBasicMaterial({ visible: false });
     this.hoverPlane = new THREE.Mesh(geo, material);
-    this.hoverPlane.position.set(0, 0, FRAME_THICK / 2 + 0.15);
+    this.hoverPlane.position.set(0, 0, PANEL_GAP / 2 + PANEL_THICK + 0.15);
     this.group.add(this.hoverPlane);
   }
 
@@ -161,16 +206,20 @@ export class BoardView {
 
   setHighlight(col) {
     for (let c = 0; c < COLS; c++) {
-      this.highlights[c].material.opacity = c === col ? 0.16 : 0;
+      const active = c === col;
+      this.highlights[c].material.opacity = active ? 0.16 : 0;
+      this.highlights[c].visible = active;
     }
   }
 
-  /** Drop a piece into (col, row); resolves once it has settled. */
-  dropPiece(col, row, player) {
+  /** Drop a piece into (col, row); resolves once it has settled. `role` is
+   * "human" (red) or "ai" (yellow) -- NOT the engine's 1/2 player number,
+   * which player starts varies and is unrelated to piece color. */
+  dropPiece(col, row, role) {
     // Cloned per piece (not shared) -- highlightWin() mutates emissive on
     // individual pieces, which would bleed into every same-colored piece if
     // they all pointed at one shared material instance.
-    const material = (player === 1 ? this.redMaterial : this.yellowMaterial).clone();
+    const material = (role === "human" ? this.redMaterial : this.yellowMaterial).clone();
     const mesh = new THREE.Mesh(this.pieceGeometry, material);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -193,9 +242,43 @@ export class BoardView {
   highlightWin(cells) {
     this.glowing = cells.map(([col, row]) => this.cells[col][row]).filter(Boolean);
     for (const mesh of this.glowing) {
-      mesh.material.emissive = new THREE.Color(0xffffff);
+      // Glow in the piece's own color, not white -- it must stay recognizably
+      // red/yellow while pulsing, not wash out to a neutral color.
+      mesh.material.emissive = mesh.material.color.clone();
+      mesh.material.emissiveIntensity = 0;
     }
     this._glowClock = 0;
+    this._buildWinSweep(cells);
+  }
+
+  _buildWinSweep(cells) {
+    this._clearWinSweep();
+    const [c0, r0] = cells[0];
+    const [c1, r1] = cells[cells.length - 1];
+    const start = new THREE.Vector3(colX(c0), rowY(r0), 0);
+    const end = new THREE.Vector3(colX(c1), rowY(r1), 0);
+    const length = start.distanceTo(end) + PIECE_R * 1.6;
+
+    const geo = new THREE.CylinderGeometry(0.05, 0.05, length, 12);
+    geo.rotateZ(Math.PI / 2); // cylinder's length axis becomes local X
+    const material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 });
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.position.copy(start).lerp(end, 0.5);
+    mesh.position.z = PIECE_THICK / 2 + 0.05;
+    const dir = end.clone().sub(start).normalize();
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
+    mesh.scale.x = 0;
+    this.group.add(mesh);
+    this._winSweepMesh = mesh;
+    this._winSweepT = 0;
+  }
+
+  _clearWinSweep() {
+    if (!this._winSweepMesh) return;
+    this.group.remove(this._winSweepMesh);
+    this._winSweepMesh.geometry.dispose();
+    this._winSweepMesh.material.dispose();
+    this._winSweepMesh = null;
   }
 
   reset() {
@@ -204,6 +287,7 @@ export class BoardView {
     this.piecesGroup.clear();
     this.falling = [];
     this.glowing = [];
+    this._clearWinSweep();
     this.setHighlight(null);
   }
 
@@ -220,7 +304,9 @@ export class BoardView {
       p.mesh.position.y += p.vy * dt;
       if (p.mesh.position.y <= p.targetY) {
         p.mesh.position.y = p.targetY;
-        if (p.bounces < MAX_BOUNCES && Math.abs(p.vy) > 0.4) {
+        const impactSpeed = Math.abs(p.vy);
+        if (this.onImpact) this.onImpact(Math.min(1, impactSpeed / 12));
+        if (p.bounces < MAX_BOUNCES && impactSpeed > 0.4) {
           p.vy = -p.vy * BOUNCE_DAMPING;
           p.bounces += 1;
           remaining.push(p);
@@ -238,9 +324,15 @@ export class BoardView {
   _updateGlow(dt) {
     if (this.glowing.length === 0) return;
     this._glowClock += dt;
-    const intensity = 0.4 + 0.6 * Math.abs(Math.sin(this._glowClock * 4));
+    const pulse = 0.4 + 0.6 * Math.abs(Math.sin(this._glowClock * 4));
     for (const mesh of this.glowing) {
-      mesh.material.emissiveIntensity = intensity;
+      mesh.material.emissiveIntensity = pulse;
+    }
+    if (this._winSweepMesh) {
+      this._winSweepT += dt;
+      const grow = Math.min(1, this._winSweepT / 0.5);
+      this._winSweepMesh.scale.x = grow;
+      this._winSweepMesh.material.opacity = 0.85 * grow * (0.6 + 0.4 * pulse);
     }
   }
 }

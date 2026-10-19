@@ -3,16 +3,19 @@
 // win detection, AI moves); this file only drives the 3D view and the DOM.
 
 import * as THREE from "three";
-import { createScene } from "./scene.js";
+import { createScene, TABLE_TOP_Y } from "./scene.js";
 import { BoardView, COLS } from "./board.js";
 import { getAgents, getState, getAgentMove } from "./api.js";
 import * as ui from "./ui.js";
+import * as audio from "./audio.js";
 
 const AI_THINK_MIN_MS = 700;
+const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 
 const canvas = document.getElementById("scene-canvas");
-const { scene, camera, renderer } = createScene(canvas);
-const boardView = new BoardView(scene);
+const { scene, camera, composer, updateCamera, room } = createScene(canvas);
+const boardView = new BoardView(scene, { tableTopY: TABLE_TOP_Y });
+boardView.onImpact = (intensity) => audio.playClick(intensity);
 
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
@@ -50,6 +53,16 @@ async function init() {
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("click", onClick);
   window.addEventListener("keydown", onKeyDown);
+
+  // AudioContext can only start after a user gesture -- hook the first one.
+  const startAudioOnce = () => {
+    audio.ensureStarted();
+    window.removeEventListener("pointerdown", startAudioOnce);
+    window.removeEventListener("keydown", startAudioOnce);
+  };
+  window.addEventListener("pointerdown", startAudioOnce);
+  window.addEventListener("keydown", startAudioOnce);
+  ui.onSoundToggle((on) => audio.setEnabled(on));
 
   ui.showMenu();
   requestAnimationFrame(tick);
@@ -93,7 +106,8 @@ async function playColumn(col, player) {
 
   game.phase = "animating";
   boardView.setHighlight(null);
-  await boardView.dropPiece(col, row, player);
+  const role = player === game.humanPlayer ? "human" : "ai";
+  await boardView.dropPiece(col, row, role);
   game.colHeights[col] += 1;
   game.moves += String(col);
 
@@ -137,9 +151,11 @@ function endGame(state) {
     if (winner === game.humanPlayer) {
       game.score.me += 1;
       ui.showEndBanner("Kazandın!");
+      audio.playWinChord();
     } else {
       game.score.ai += 1;
       ui.showEndBanner("Makine kazandı");
+      audio.playLoseChord();
     }
     if (state.winning_cells) boardView.highlightWin(state.winning_cells);
   }
@@ -184,11 +200,34 @@ function onKeyDown(event) {
 // -- render loop -----------------------------------------------------------
 
 const clock = new THREE.Clock();
+const fpsCounter = DEBUG ? createFpsCounter() : null;
+
+function createFpsCounter() {
+  const el = document.createElement("div");
+  el.style.cssText =
+    "position:fixed;top:48px;right:8px;z-index:50;color:#9f9;font:12px monospace;" +
+    "background:rgba(0,0,0,0.5);padding:3px 6px;border-radius:4px;pointer-events:none;";
+  document.body.appendChild(el);
+  return { el, frames: 0, acc: 0 };
+}
 
 function tick() {
   const dt = clock.getDelta();
   boardView.update(dt);
-  renderer.render(scene, camera);
+  updateCamera(dt);
+  room.update(dt);
+  composer.render();
+
+  if (fpsCounter) {
+    fpsCounter.frames += 1;
+    fpsCounter.acc += dt;
+    if (fpsCounter.acc >= 0.5) {
+      fpsCounter.el.textContent = `${Math.round(fpsCounter.frames / fpsCounter.acc)} fps`;
+      fpsCounter.frames = 0;
+      fpsCounter.acc = 0;
+    }
+  }
+
   requestAnimationFrame(tick);
 }
 
