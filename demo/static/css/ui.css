@@ -141,17 +141,6 @@ html, body {
   cursor: pointer;
 }
 
-.toggle-row {
-  margin-top: 14px;
-}
-
-.toggle-row label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-
 .primary-btn {
   margin-top: 22px;
   width: 100%;

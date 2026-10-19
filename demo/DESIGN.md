@@ -8,7 +8,7 @@ Mesaj: "Bu ajan oyunu sıfırdan kendi kendine öğrendi; şimdi onun nasıl dü
 ## İlkeler
 - Ajanlar yeniden yazılmaz: `c4/` paketindeki mevcut ajanlar ve checkpoint'ler kullanılır.
 - İnternetsiz çalışır: tüm JS kütüphaneleri `demo/static/vendor/` altında yerel (sürüm sabit: three@0.160.0).
-- Dış model/ses dosyası YOK: tüm 3D nesneler (oda, masa, tahta, el, robot) kodla (procedural) üretilir, sesler WebAudio ile sentezlenir. Lisans riski sıfır.
+- Dış model dosyası YOK: tüm 3D nesneler (oda, masa, tahta, el, robot) kodla (procedural) üretilir. Lisans riski sıfır.
 - Tek komutla başlar: `.\start_demo.ps1` → sunucu açılır, tarayıcı otomatik açılır.
 - Arayüz metinleri Türkçe, kod/değişken adları İngilizce.
 - `c4/` çekirdeğinde sadece geriye uyumlu eklemeler yapılabilir (örn. AZAgent'a analiz metodu). Mevcut testler bozulmamalı.
@@ -26,10 +26,10 @@ demo/
     js/api.js          # backend çağrıları
     js/scene.js        # renderer, kamera, ışık, post-processing, oda
     js/board.js        # tahta, taşlar, düşme animasyonu, kazanma çizgisi
+    js/room.js         # oda: masa, mobilya, pencere, aydınlatma sahnesi
     js/hand.js         # oyuncunun eli (procedural)
     js/robot.js        # rakip robot (procedural)
     js/hologram.js     # ajanın düşüncesini gösteren göstergeler
-    js/audio.js        # WebAudio sentez sesler
     js/ui.js           # menüler, skor, bannerlar
     vendor/three/      # three.module.js + gerekli addons (sabit sürüm)
 tests/test_demo_api.py
@@ -48,11 +48,15 @@ start_demo.ps1
 - Checkpoint'ler otomatik bulunur (ilgili run klasöründeki en büyük numaralı ckpt). GPU varsa GPU.
 
 ## Sahne
-- **Oda:** loş, sıcak bir çalışma odası. Ahşap masa, arkada kitaplık (kutu kitaplar), saksı bitki, halı, pencerede gece şehir ışıkları (emissive düzlemde bokeh noktaları), duvarda çerçeve.
-- **Işık:** masa lambası (sıcak SpotLight, yumuşak gölge, 2048 shadow map) + zayıf ortam ışığı + pencereden soğuk mavi dolgu ışığı. ACES tone mapping, sRGB, hafif sis, ince bloom (hologramlar için), vinyet.
-- **Tahta:** mavi çerçeve, `Shape` + delikler + `ExtrudeGeometry` (7×6 yuva), ayaklıklar. Taşlar pahlı silindirler: oyuncu KIRMIZI, yapay zeka SARI.
-- **Düşme:** yerçekimiyle düşüş + 2 küçük sekme, her temasta "tık" sesi. Kazanma: 4 taş parlar, çizgi boyunca ışık süpürmesi.
-- **Kamera:** birinci şahıs, masada oturur pozisyon. Fareyle sınırlı baş hareketi (±15°), çok hafif nefes salınımı. İmlecin üstünde olduğu sütun hafifçe vurgulanır.
+- **Gerçek dünya ölçeği (metre):** masa ~1.4×0.8 m, yükseklik 0.75 m; tahta ~0.31×0.27 m + küçük bir ayaklık; taş çapı ~3.2 cm. Her şey `board.js`/`room.js` içinde metre cinsinden tanımlı.
+- **Oda:** aydınlık, sıcak tonlu bir oturma odası. Krem duvarlar, prosedürel ahşap parke zemin, halı, ahşap masa, kanepe, kitaplık (renkli kitaplar), 2-3 saksı bitki, 2 duvar tablosu, tavandan sarkan bir lamba, büyük pencere (gökyüzü gradyanı + uzak ağaç/bina siluetleri). Masanın karşısında rakibin oturacağı boş bir sandalye (M8.3'te robot). Tahtanın delikleri ve arkası bu odayı gösterir.
+- **Ortam (menüden seçilir, varsayılan Gündüz):**
+  - *Gündüz:* pencereden giren güçlü güneş (sıcak `DirectionalLight`, yumuşak gölge) + gök/zemin `HemisphereLight`. Tavan lambası kapalı.
+  - *Akşam:* aynı oda, turuncu gün batımı penceresi + yanan tavan lambası (sıcak `PointLight`) + loş ama HER ZAMAN görünür bir oda (asla tamamen karanlık değil).
+- **Işık (ortak):** ACES tone mapping, sRGB, hafif sis. `EffectComposer` (RenderPass + `UnrealBloomPass` + `OutputPass`) ile çok yüksek eşikli (~0.97), ince bir bloom — sadece gerçekten parlak şeyler (güneş parıltısı, kazanma vurgusu, ileride hologram) parlar; tahta/mobilya üstünde parlama OLMAMALI.
+- **Tahta:** mavi çerçeve, iki ince panel (`Shape` + delikler + `ExtrudeGeometry`, 7×6 yuva) — delikler arkaya açık, taşlar aralarında kayar. Küçük bir ayaklıkla masaya oturur. Taşlar pahlı silindirler (clearcoat'lı `MeshPhysicalMaterial`): oyuncu KIRMIZI (#d62828), yapay zeka SARI (#f6c90e) — renk, motorun oyuncu numarasına değil insan/YZ rolüne bağlıdır.
+- **Düşme:** gerçek yerçekimiyle (9.8 m/s²) düşüş + 2 küçük sekme. Kazanma: 4 taş kendi renginde parlar (beyaza dönmez), çizgi boyunca ışık süpürmesi.
+- **Kamera:** oturan oyuncu göz yüksekliğinde (~1.15-1.2 m, masadan ~0.4 m yukarıda), tahtaya pencere oranına göre hesaplanan bir mesafede (~0.6-0.8 m) — tahta ekran yüksekliğinin ~%40-50'si, hiçbir pencere oranında kadraj dışına taşmaz. Fareyle sınırlı/güvenli baş hareketi (fare sağa → bakış sağa, fare yukarı → bakış yukarı), çok hafif nefes salınımı. İmlecin üstünde olduğu sütun hafifçe vurgulanır.
 
 ## Oyuncunun eli (procedural)
 - Stilize, eldiven benzeri el: avuç + 5 parmak (her biri 2-3 segment, yuvarlatılmış). Ekranın sağ alt tarafından gelir.
@@ -74,17 +78,11 @@ start_demo.ps1
 - Bloom ile hafif parlama, ince tarama çizgisi efekti.
 
 ## Arayüz (HTML katmanı, Türkçe)
-- **Başlangıç menüsü:** rakip kartları (isim, kısa açıklama, güç yıldızları), "Kim başlasın?" (Ben / Yapay zeka / Rastgele), anahtarlar: Düşünceyi göster, Solver ipucu, Ses. "Oyuna başla".
+- **Başlangıç menüsü:** rakip kartları (isim, kısa açıklama, güç yıldızları), "Kim başlasın?" (Ben / Yapay zeka / Rastgele), "Ortam" (Gündüz / Akşam), anahtarlar: Düşünceyi göster, Solver ipucu. "Oyuna başla".
 - **Oyun içi:** üstte skor (Sen – Makine – Berabere), rakip adı, "Yeni oyun", "Menü".
 - **Bitiş bandı:** "Kazandın!" / "Makine kazandı" / "Berabere" + "Tekrar" düğmesi.
 - **Demo modu (video için):** Yapay zeka vs yapay zeka, iki rakip seçimi, hız kaydırıcısı, otomatik yeni oyun. Bu modda iki robot yerine tek robot + "hayalet el" de olabilir; basit tut.
 - **Hakkında paneli:** projenin 3 cümlelik özeti ve ana sonuçlar (AZ-200 solver'a karşı 50/50; %93 optimal hamle).
-
-## Ses (WebAudio sentez, dosya yok)
-- Taş tıkı: kısa filtrelenmiş gürültü patlaması (sekmelerde azalan şiddet).
-- Ortam: çok düşük seviyede kahverengi gürültü (oda tonu).
-- Robot düşünürken: çok hafif elektronik mırıltı. Kazanma/kaybetme: kısa akorlar.
-- Ses varsayılan açık ama kullanıcı etkileşiminden sonra başlar (tarayıcı kuralı).
 
 ## Performans ve kalite hedefleri
 - RTX 4060 Laptop'ta 60 fps. Gölge tek ışıktan.
@@ -97,6 +95,6 @@ start_demo.ps1
 
 ## Oturum planı (her biri ayrı prompt)
 - **M8.1 — İskelet:** sunucu + API + testler; basit ama çalışan 3D sahne (sadece tahta, taşlar, düşme animasyonu, tıklayarak oynama, kazanma vurgusu), rakip seçimi için minimal menü, start_demo.ps1. Uçtan uca oynanabilir.
-- **M8.2 — Atmosfer:** oda, ışık, gölge, post-processing, kamera hissi, sentez sesler.
+- **M8.2 — Atmosfer:** oda, ışık, gölge, post-processing, kamera hissi.
 - **M8.3 — Karakterler:** oyuncunun eli ve rakip robot, animasyonlar, yüz ifadeleri.
 - **M8.4 — Düşünce ve cila:** hologram, kazanma ihtimali göstergesi, solver ipucu, tam menü, demo modu, hakkında paneli, README bölümü.

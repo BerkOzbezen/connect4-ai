@@ -9,17 +9,23 @@ import * as THREE from "three";
 export const COLS = 7;
 export const ROWS = 6;
 
-const CELL = 1.0;
-const HOLE_R = 0.42;
-const PIECE_R = 0.38;
-const PIECE_THICK = 0.22;
-const FRAME_MARGIN = 0.55;
-const PANEL_THICK = 0.1;
-const PANEL_GAP = 0.3; // pieces (0.22 thick) slide in this gap, between the two panels
-const STAND_HEIGHT = 0.32;
-const GRAVITY = -30;
+// Real-world scale, in meters: ~3.2cm-diameter pieces, a ~31x27cm board
+// standing on a small stand. Everything below (bevels, corner radii, drop
+// physics) is sized relative to this -- see createScene()'s camera framing
+// for how this in turn drives a realistic eye distance (~0.6-0.8m).
+const CELL = 0.037;
+const HOLE_R = 0.017;
+const PIECE_R = 0.016;
+const PIECE_THICK = 0.012;
+const FRAME_MARGIN = 0.025;
+const PANEL_THICK = 0.006;
+const PANEL_GAP = 0.016; // pieces (0.012 thick) slide in this gap, between the two panels
+const STAND_HEIGHT = 0.02;
+const GRAVITY = -9.8; // real g (m/s^2): pieces fall only a few cm, no need to exaggerate
 const BOUNCE_DAMPING = 0.38;
 const MAX_BOUNCES = 2;
+const DROP_HEIGHT = 0.07; // meters above the top row a piece starts falling from
+const SETTLE_SPEED = 0.08; // m/s; a bounce slower than this just settles
 
 export const BOARD_HALF_W = (COLS * CELL) / 2 + FRAME_MARGIN;
 export const BOARD_HALF_H = (ROWS * CELL) / 2 + FRAME_MARGIN;
@@ -50,7 +56,7 @@ function roundedRectShape(halfW, halfH, r) {
 }
 
 function holedPanelShape() {
-  const shape = roundedRectShape(BOARD_HALF_W, BOARD_HALF_H, 0.35);
+  const shape = roundedRectShape(BOARD_HALF_W, BOARD_HALF_H, 0.012);
   for (let c = 0; c < COLS; c++) {
     for (let r = 0; r < ROWS; r++) {
       const hole = new THREE.Path();
@@ -68,8 +74,8 @@ function createPanelGeometry(zFront) {
   const geo = new THREE.ExtrudeGeometry(holedPanelShape(), {
     depth: PANEL_THICK,
     bevelEnabled: true,
-    bevelThickness: 0.035,
-    bevelSize: 0.035,
+    bevelThickness: 0.0015,
+    bevelSize: 0.0015,
     bevelSegments: 2,
     curveSegments: 20,
   });
@@ -79,7 +85,7 @@ function createPanelGeometry(zFront) {
 
 function createPieceGeometry() {
   const t = PIECE_THICK / 2;
-  const bevel = 0.06;
+  const bevel = 0.0025;
   const pts = [
     new THREE.Vector2(0, -t),
     new THREE.Vector2(PIECE_R - bevel, -t),
@@ -107,15 +113,14 @@ export class BoardView {
     this._buildHoverPlane();
 
     this.pieceGeometry = createPieceGeometry();
-    // A small self-emissive baseline (own color, not white -- see
-    // highlightWin) keeps pieces readable even in the unlit side of the
-    // board under the single dramatic lamp; with a purely lit PBR material
-    // a piece a few columns from the lamp gets essentially zero incident
-    // light and renders indistinguishable from the black background.
+    // A tiny self-emissive safety floor (own color, not white -- see
+    // highlightWin): under the now-even daytime lighting this barely
+    // registers, but it keeps a piece from ever going fully black if a
+    // player's head-look angle puts it deep in the board's own shadow.
     this.redMaterial = new THREE.MeshPhysicalMaterial({
       color: 0xd62828,
       emissive: 0xd62828,
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.05,
       roughness: 0.3,
       metalness: 0.05,
       clearcoat: 0.6,
@@ -124,7 +129,7 @@ export class BoardView {
     this.yellowMaterial = new THREE.MeshPhysicalMaterial({
       color: 0xf6c90e,
       emissive: 0xf6c90e,
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.05,
       roughness: 0.3,
       metalness: 0.05,
       clearcoat: 0.6,
@@ -140,10 +145,6 @@ export class BoardView {
     this._glowClock = 0;
     this._winSweepMesh = null;
     this._winSweepT = 0;
-
-    /** Set by main.js: called with a 0..1 impact intensity whenever a piece
-     * touches down (initial landing or a bounce), for the "tık" sound. */
-    this.onImpact = null;
   }
 
   _buildPanels() {
@@ -159,7 +160,7 @@ export class BoardView {
 
   _buildStand() {
     const material = new THREE.MeshStandardMaterial({ color: 0x1e3a6e, roughness: 0.6, metalness: 0.2 });
-    const depth = PANEL_GAP + 2 * PANEL_THICK + 0.1;
+    const depth = PANEL_GAP + 2 * PANEL_THICK + 0.004;
     const geo = new THREE.BoxGeometry(BOARD_HALF_W * 1.8, STAND_HEIGHT, depth);
     const stand = new THREE.Mesh(geo, material);
     stand.position.set(0, -BOARD_HALF_H - STAND_HEIGHT / 2, 0);
@@ -179,7 +180,7 @@ export class BoardView {
         depthWrite: false,
       });
       const mesh = new THREE.Mesh(geo, material);
-      mesh.position.set(colX(c), 0, PANEL_GAP / 2 + PANEL_THICK + 0.03);
+      mesh.position.set(colX(c), 0, PANEL_GAP / 2 + PANEL_THICK + 0.001);
       mesh.visible = false;
       this.group.add(mesh);
       this.highlights.push(mesh);
@@ -190,7 +191,7 @@ export class BoardView {
     const geo = new THREE.PlaneGeometry(BOARD_HALF_W * 2, BOARD_HALF_H * 2);
     const material = new THREE.MeshBasicMaterial({ visible: false });
     this.hoverPlane = new THREE.Mesh(geo, material);
-    this.hoverPlane.position.set(0, 0, PANEL_GAP / 2 + PANEL_THICK + 0.15);
+    this.hoverPlane.position.set(0, 0, PANEL_GAP / 2 + PANEL_THICK + 0.01);
     this.group.add(this.hoverPlane);
   }
 
@@ -223,7 +224,7 @@ export class BoardView {
     const mesh = new THREE.Mesh(this.pieceGeometry, material);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    const startY = rowY(ROWS - 1) + CELL * 3.5;
+    const startY = rowY(ROWS - 1) + DROP_HEIGHT;
     mesh.position.set(colX(col), startY, 0);
     this.piecesGroup.add(mesh);
     this.cells[col][row] = mesh;
@@ -259,12 +260,12 @@ export class BoardView {
     const end = new THREE.Vector3(colX(c1), rowY(r1), 0);
     const length = start.distanceTo(end) + PIECE_R * 1.6;
 
-    const geo = new THREE.CylinderGeometry(0.05, 0.05, length, 12);
+    const geo = new THREE.CylinderGeometry(0.002, 0.002, length, 12);
     geo.rotateZ(Math.PI / 2); // cylinder's length axis becomes local X
     const material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 });
     const mesh = new THREE.Mesh(geo, material);
     mesh.position.copy(start).lerp(end, 0.5);
-    mesh.position.z = PIECE_THICK / 2 + 0.05;
+    mesh.position.z = PIECE_THICK / 2 + 0.003;
     const dir = end.clone().sub(start).normalize();
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
     mesh.scale.x = 0;
@@ -305,8 +306,7 @@ export class BoardView {
       if (p.mesh.position.y <= p.targetY) {
         p.mesh.position.y = p.targetY;
         const impactSpeed = Math.abs(p.vy);
-        if (this.onImpact) this.onImpact(Math.min(1, impactSpeed / 12));
-        if (p.bounces < MAX_BOUNCES && impactSpeed > 0.4) {
+        if (p.bounces < MAX_BOUNCES && impactSpeed > SETTLE_SPEED) {
           p.vy = -p.vy * BOUNCE_DAMPING;
           p.bounces += 1;
           remaining.push(p);

@@ -7,15 +7,13 @@ import { createScene, TABLE_TOP_Y } from "./scene.js";
 import { BoardView, COLS } from "./board.js";
 import { getAgents, getState, getAgentMove } from "./api.js";
 import * as ui from "./ui.js";
-import * as audio from "./audio.js";
 
 const AI_THINK_MIN_MS = 700;
 const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 
 const canvas = document.getElementById("scene-canvas");
-const { scene, camera, composer, updateCamera, room } = createScene(canvas);
+const { scene, camera, composer, updateCamera, setEnvironment, room } = createScene(canvas);
 const boardView = new BoardView(scene, { tableTopY: TABLE_TOP_Y });
-boardView.onImpact = (intensity) => audio.playClick(intensity);
 
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
@@ -54,16 +52,6 @@ async function init() {
   canvas.addEventListener("click", onClick);
   window.addEventListener("keydown", onKeyDown);
 
-  // AudioContext can only start after a user gesture -- hook the first one.
-  const startAudioOnce = () => {
-    audio.ensureStarted();
-    window.removeEventListener("pointerdown", startAudioOnce);
-    window.removeEventListener("keydown", startAudioOnce);
-  };
-  window.addEventListener("pointerdown", startAudioOnce);
-  window.addEventListener("keydown", startAudioOnce);
-  ui.onSoundToggle((on) => audio.setEnabled(on));
-
   ui.showMenu();
   requestAnimationFrame(tick);
 }
@@ -71,6 +59,7 @@ async function init() {
 function startNewGame() {
   const agentId = ui.getSelectedAgentId();
   const starter = ui.getStarterChoice();
+  setEnvironment(ui.getEnvironmentChoice());
 
   let humanStarts;
   if (starter === "me") humanStarts = true;
@@ -151,11 +140,9 @@ function endGame(state) {
     if (winner === game.humanPlayer) {
       game.score.me += 1;
       ui.showEndBanner("Kazandın!");
-      audio.playWinChord();
     } else {
       game.score.ai += 1;
       ui.showEndBanner("Makine kazandı");
-      audio.playLoseChord();
     }
     if (state.winning_cells) boardView.highlightWin(state.winning_cells);
   }

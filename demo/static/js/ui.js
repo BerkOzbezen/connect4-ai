@@ -4,7 +4,6 @@
 const menuScreen = document.getElementById("menu-screen");
 const agentCardsEl = document.getElementById("agent-cards");
 const startBtn = document.getElementById("start-game-btn");
-const soundToggle = document.getElementById("sound-toggle");
 
 const hud = document.getElementById("game-hud");
 const scoreMeEl = document.getElementById("score-me");
@@ -57,8 +56,8 @@ export function getStarterChoice() {
   return document.querySelector('input[name="starter"]:checked').value;
 }
 
-export function onSoundToggle(callback) {
-  soundToggle.addEventListener("change", () => callback(soundToggle.checked));
+export function getEnvironmentChoice() {
+  return document.querySelector('input[name="environment"]:checked').value;
 }
 
 export function onStartGame(callback) {

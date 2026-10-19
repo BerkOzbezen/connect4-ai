@@ -1,23 +1,29 @@
-// A small, dim, warm study: table, bookshelf, potted plant, rug, window
-// with night-city lights + bokeh, a wall frame, and an empty chair across
-// the table (reserved for the robot opponent in M8.3). Everything here is
-// procedural geometry + canvas textures -- no external assets.
+// A small, bright living room at real-world scale (meters): table, sofa,
+// bookshelf, potted plants, rug, a big window, wall art, a ceiling pendant
+// lamp, and an empty chair across the table (reserved for the robot
+// opponent in M8.3). Everything here is procedural geometry + canvas
+// textures -- no external assets. Two environments ("day"/"evening") are
+// supported via setEnvironment(); the room itself must stay visibly a room
+// in both -- only demo/js/scene.js's lights decide how brightly it's lit.
 
 import * as THREE from "three";
 import { BOARD_HALF_W } from "./board.js";
 
-const TABLE_DEPTH = 2.6;
-const TABLE_WIDTH = BOARD_HALF_W * 2 + 1.6;
-const TABLE_THICK = 0.12;
-const TABLE_LEG_HEIGHT = 1.0;
-const TABLE_CENTER_Z = 0.9; // table extends towards the camera from the board
+export const TABLE_WIDTH = 1.4;
+export const TABLE_DEPTH = 0.8;
+export const TABLE_THICK = 0.03;
+export const TABLE_LEG_HEIGHT = 0.72;
+export const TABLE_HEIGHT = TABLE_THICK + TABLE_LEG_HEIGHT; // 0.75m, floor to table-top
+const TABLE_CENTER_Z = 0.15; // table extends towards the camera from the board
 
-const FLOOR_Y = -TABLE_THICK - TABLE_LEG_HEIGHT;
-const BACK_WALL_Z = -4.2;
-const LEFT_WALL_X = -(BOARD_HALF_W + 4.5);
-
-export const LAMP_POSITION = new THREE.Vector3(-(BOARD_HALF_W + 1.6), 0, TABLE_CENTER_Z - 0.3);
-export const LAMP_BULB_HEIGHT = 0.9 - TABLE_THICK; // matches buildLamp()'s bulb offset below
+const FLOOR_Y = -TABLE_HEIGHT;
+const CEILING_Y = FLOOR_Y + 2.6;
+// Table-top-relative Y of the ceiling pendant's bulb (see buildCeilingLamp)
+// -- scene.js positions its matching PointLight here.
+export const CEILING_LAMP_BULB_Y = CEILING_Y - 0.53;
+const BACK_WALL_Z = -2.6;
+const LEFT_WALL_X = -2.2;
+const RIGHT_WALL_X = 2.2;
 
 function canvasTexture(size, draw) {
   const canvas = document.createElement("canvas");
@@ -29,49 +35,42 @@ function canvasTexture(size, draw) {
   return tex;
 }
 
-function woodTexture() {
+function woodTableTexture() {
   return canvasTexture(256, (ctx, size) => {
-    ctx.fillStyle = "#6b4226";
+    ctx.fillStyle = "#8a5a35";
     ctx.fillRect(0, 0, size, size);
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 36; i++) {
       const y = Math.random() * size;
-      const shade = 20 + Math.random() * 30;
-      ctx.strokeStyle = `rgba(${40 + shade}, ${20 + shade * 0.6}, ${10 + shade * 0.3}, ${0.25 + Math.random() * 0.3})`;
+      const shade = 15 + Math.random() * 25;
+      ctx.strokeStyle = `rgba(${60 + shade}, ${35 + shade * 0.6}, ${15 + shade * 0.3}, ${0.2 + Math.random() * 0.25})`;
       ctx.lineWidth = 1 + Math.random() * 2;
       ctx.beginPath();
       ctx.moveTo(0, y);
-      for (let x = 0; x <= size; x += 16) {
-        ctx.lineTo(x, y + Math.sin(x * 0.03 + i) * 4);
-      }
+      for (let x = 0; x <= size; x += 16) ctx.lineTo(x, y + Math.sin(x * 0.03 + i) * 4);
       ctx.stroke();
     }
   });
 }
 
-function nightWindowTexture() {
+function parquetFloorTexture() {
   return canvasTexture(256, (ctx, size) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0, "#0a1230");
-    grad.addColorStop(1, "#1c2a4a");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
-    for (let i = 0; i < 90; i++) {
-      const w = 3 + Math.random() * 6;
-      const h = 4 + Math.random() * 8;
-      const x = Math.random() * size;
-      const y = size * 0.25 + Math.random() * size * 0.7;
-      const lit = Math.random();
-      ctx.fillStyle = lit > 0.35 ? `rgba(255, 221, 150, ${0.5 + lit * 0.5})` : "rgba(40,50,70,0.5)";
-      ctx.fillRect(x, y, w, h);
+    const plank = size / 8;
+    for (let row = 0; row < 8; row++) {
+      const offset = (row % 2) * (plank / 2);
+      for (let col = -1; col < 9; col++) {
+        const base = 150 + Math.floor(Math.random() * 25);
+        ctx.fillStyle = `rgb(${base}, ${base - 35}, ${base - 65})`;
+        ctx.fillRect(col * plank + offset, row * plank, plank - 2, plank - 2);
+      }
     }
   });
 }
 
 function rugTexture() {
   return canvasTexture(256, (ctx, size) => {
-    ctx.fillStyle = "#5a2a2a";
+    ctx.fillStyle = "#8a3a3a";
     ctx.fillRect(0, 0, size, size);
-    ctx.strokeStyle = "#8a4a3a";
+    ctx.strokeStyle = "#c97a5a";
     for (let r = 20; r < size / 2; r += 20) {
       ctx.lineWidth = 3;
       ctx.strokeRect(size / 2 - r, size / 2 - r, r * 2, r * 2);
@@ -79,49 +78,91 @@ function rugTexture() {
   });
 }
 
-function buildTable(scene) {
+function skyTexture(mode) {
+  return canvasTexture(256, (ctx, size) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    if (mode === "evening") {
+      grad.addColorStop(0, "#2a2550");
+      grad.addColorStop(0.45, "#aa5a6a");
+      grad.addColorStop(0.75, "#e8945a");
+      grad.addColorStop(1, "#f6c478");
+    } else {
+      grad.addColorStop(0, "#5fa8e8");
+      grad.addColorStop(0.6, "#bfe0f5");
+      grad.addColorStop(1, "#e8f4e0");
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // sun / sun glow
+    const sunY = mode === "evening" ? size * 0.72 : size * 0.22;
+    const sunX = size * 0.28;
+    const sunColor = mode === "evening" ? "255,210,140" : "255,250,220";
+    const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, size * 0.22);
+    glow.addColorStop(0, `rgba(${sunColor},0.95)`);
+    glow.addColorStop(1, `rgba(${sunColor},0)`);
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, size, size);
+
+    // distant tree/building silhouette along the bottom
+    ctx.fillStyle = mode === "evening" ? "#20141c" : "#6a8a5a";
+    ctx.beginPath();
+    ctx.moveTo(0, size);
+    let x = 0;
+    while (x < size) {
+      const h = size * (0.08 + Math.random() * 0.1);
+      ctx.lineTo(x, size - h);
+      x += size * 0.08;
+      ctx.lineTo(x, size - h * 0.6);
+    }
+    ctx.lineTo(size, size);
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+function buildTable(root) {
   const top = new THREE.Mesh(
     new THREE.BoxGeometry(TABLE_WIDTH, TABLE_THICK, TABLE_DEPTH),
-    new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.55, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({ map: woodTableTexture(), roughness: 0.5, metalness: 0.04 })
   );
   top.position.set(0, -TABLE_THICK / 2, TABLE_CENTER_Z);
   top.castShadow = true;
   top.receiveShadow = true;
-  scene.add(top);
+  root.add(top);
 
-  const legMaterial = new THREE.MeshStandardMaterial({ color: 0x3a2514, roughness: 0.7 });
-  const legGeo = new THREE.CylinderGeometry(0.07, 0.09, TABLE_LEG_HEIGHT, 10);
+  const legMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3018, roughness: 0.6 });
+  const legGeo = new THREE.CylinderGeometry(0.025, 0.03, TABLE_LEG_HEIGHT, 10);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const leg = new THREE.Mesh(legGeo, legMaterial);
       leg.position.set(
-        sx * (TABLE_WIDTH / 2 - 0.25),
+        sx * (TABLE_WIDTH / 2 - 0.08),
         -TABLE_THICK - TABLE_LEG_HEIGHT / 2,
-        TABLE_CENTER_Z + sz * (TABLE_DEPTH / 2 - 0.25)
+        TABLE_CENTER_Z + sz * (TABLE_DEPTH / 2 - 0.08)
       );
       leg.castShadow = true;
-      scene.add(leg);
+      root.add(leg);
     }
   }
 }
 
-function buildChair(scene, z) {
+function buildChair(root, z) {
   const group = new THREE.Group();
-  const material = new THREE.MeshStandardMaterial({ color: 0x4a3222, roughness: 0.65 });
+  const material = new THREE.MeshStandardMaterial({ color: 0x5a3c24, roughness: 0.6 });
 
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.55), material);
-  seat.position.set(0, 0, 0);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.42), material);
   group.add(seat);
 
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.65, 0.08), material);
-  back.position.set(0, 0.35, -0.24);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.4, 0.04), material);
+  back.position.set(0, 0.22, -0.19);
   group.add(back);
 
-  const legGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.45, 8);
+  const legGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.42, 8);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const leg = new THREE.Mesh(legGeo, material);
-      leg.position.set(sx * 0.23, -0.225, sz * 0.23);
+      leg.position.set(sx * 0.17, -0.21, sz * 0.17);
       group.add(leg);
     }
   }
@@ -130,54 +171,35 @@ function buildChair(scene, z) {
     child.receiveShadow = true;
   }
 
-  group.position.set(0, FLOOR_Y + 0.45 + 0.04, z);
-  scene.add(group);
+  group.position.set(0, FLOOR_Y + 0.42 + 0.02, z);
+  root.add(group);
 }
 
-function buildBookshelf(scene) {
+function buildSofa(root, x, rotationY) {
   const group = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x2e1d12, roughness: 0.7 });
-  const width = 1.6;
-  const height = 2.2;
-  const depth = 0.32;
+  const fabric = new THREE.MeshStandardMaterial({ color: 0x7a8a9a, roughness: 0.85 });
 
-  const back = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.04), woodMat);
-  back.position.set(0, height / 2, -depth / 2);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.38, 0.7), fabric);
+  seat.position.y = 0.19;
+  group.add(seat);
+
+  const back = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.4, 0.18), fabric);
+  back.position.set(0, 0.56, -0.26);
   group.add(back);
 
-  const sideGeo = new THREE.BoxGeometry(0.04, height, depth);
   for (const sx of [-1, 1]) {
-    const side = new THREE.Mesh(sideGeo, woodMat);
-    side.position.set(sx * (width / 2), height / 2, 0);
-    group.add(side);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.3, 0.7), fabric);
+    arm.position.set(sx * 0.77, 0.3, 0);
+    group.add(arm);
   }
 
-  const shelfGeo = new THREE.BoxGeometry(width, 0.04, depth);
-  const shelfYs = [0, height * 0.33, height * 0.66, height];
-  for (const y of shelfYs) {
-    const shelf = new THREE.Mesh(shelfGeo, woodMat);
-    shelf.position.set(0, y, 0);
-    group.add(shelf);
-  }
-
-  const bookColors = [0x7a2e2e, 0x2e5a4a, 0x3a3a6e, 0x6e5a2e, 0x4a2e5a, 0x2e4a5a];
-  for (let shelf = 0; shelf < shelfYs.length - 1; shelf++) {
-    const yBase = shelfYs[shelf] + 0.03;
-    let x = -width / 2 + 0.08;
-    while (x < width / 2 - 0.08) {
-      const bw = 0.05 + Math.random() * 0.04;
-      const bh = 0.22 + Math.random() * 0.1;
-      if (x + bw > width / 2 - 0.05) break;
-      const book = new THREE.Mesh(
-        new THREE.BoxGeometry(bw, bh, depth * 0.85),
-        new THREE.MeshStandardMaterial({
-          color: bookColors[Math.floor(Math.random() * bookColors.length)],
-          roughness: 0.6,
-        })
-      );
-      book.position.set(x + bw / 2, yBase + bh / 2, 0);
-      group.add(book);
-      x += bw + 0.015;
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.5 });
+  const legGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.1, 8);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const leg = new THREE.Mesh(legGeo, legMat);
+      leg.position.set(sx * 0.78, -0.05, sz * 0.3);
+      group.add(leg);
     }
   }
 
@@ -185,24 +207,83 @@ function buildBookshelf(scene) {
     child.castShadow = true;
     child.receiveShadow = true;
   }
-  group.position.set(LEFT_WALL_X + 1.3, FLOOR_Y, BACK_WALL_Z + 0.5);
-  scene.add(group);
+  group.position.set(x, FLOOR_Y, TABLE_CENTER_Z + 0.1);
+  group.rotation.y = rotationY;
+  root.add(group);
 }
 
-function buildPlant(scene) {
+function buildBookshelf(root) {
+  const group = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6a4a2e, roughness: 0.6 });
+  const width = 0.9;
+  const height = 1.9;
+  const depth = 0.26;
+
+  const back = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.02), woodMat);
+  back.position.set(0, height / 2, -depth / 2);
+  group.add(back);
+
+  const sideGeo = new THREE.BoxGeometry(0.025, height, depth);
+  for (const sx of [-1, 1]) {
+    const side = new THREE.Mesh(sideGeo, woodMat);
+    side.position.set(sx * (width / 2), height / 2, 0);
+    group.add(side);
+  }
+
+  const shelfGeo = new THREE.BoxGeometry(width, 0.025, depth);
+  const shelfYs = [0, height * 0.33, height * 0.66, height];
+  for (const y of shelfYs) {
+    const shelf = new THREE.Mesh(shelfGeo, woodMat);
+    shelf.position.set(0, y, 0);
+    group.add(shelf);
+  }
+
+  const bookColors = [0xa44a4a, 0x4a8a6a, 0x4a4a8a, 0x9a8a3a, 0x7a4a8a, 0x3a6a8a];
+  for (let shelf = 0; shelf < shelfYs.length - 1; shelf++) {
+    const yBase = shelfYs[shelf] + 0.015;
+    let x = -width / 2 + 0.04;
+    while (x < width / 2 - 0.04) {
+      const bw = 0.025 + Math.random() * 0.02;
+      const bh = 0.12 + Math.random() * 0.06;
+      if (x + bw > width / 2 - 0.03) break;
+      const book = new THREE.Mesh(
+        new THREE.BoxGeometry(bw, bh, depth * 0.85),
+        new THREE.MeshStandardMaterial({
+          color: bookColors[Math.floor(Math.random() * bookColors.length)],
+          roughness: 0.55,
+        })
+      );
+      book.position.set(x + bw / 2, yBase + bh / 2, 0);
+      group.add(book);
+      x += bw + 0.008;
+    }
+  }
+
+  for (const child of group.children) {
+    child.castShadow = true;
+    child.receiveShadow = true;
+  }
+  group.position.set(LEFT_WALL_X + 0.65, FLOOR_Y, BACK_WALL_Z + 0.4);
+  root.add(group);
+}
+
+function buildPlant(root, x, z, scale = 1) {
   const group = new THREE.Group();
   const pot = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.22, 0.28, 0.32, 14),
-    new THREE.MeshStandardMaterial({ color: 0x8a4a2e, roughness: 0.8 })
+    new THREE.CylinderGeometry(0.11 * scale, 0.14 * scale, 0.16 * scale, 14),
+    new THREE.MeshStandardMaterial({ color: 0xb2673a, roughness: 0.75 })
   );
-  pot.position.y = 0.16;
+  pot.position.y = 0.08 * scale;
   group.add(pot);
 
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x3a6b3a, roughness: 0.7 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x4a8a4a, roughness: 0.65 });
   for (let i = 0; i < 7; i++) {
-    const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.55 + Math.random() * 0.3, 6), leafMat);
+    const leaf = new THREE.Mesh(
+      new THREE.ConeGeometry(0.05 * scale, (0.28 + Math.random() * 0.14) * scale, 6),
+      leafMat
+    );
     const angle = (i / 7) * Math.PI * 2;
-    leaf.position.set(Math.cos(angle) * 0.08, 0.6 + Math.random() * 0.15, Math.sin(angle) * 0.08);
+    leaf.position.set(Math.cos(angle) * 0.04 * scale, (0.3 + Math.random() * 0.08) * scale, Math.sin(angle) * 0.04 * scale);
     leaf.rotation.z = Math.cos(angle) * 0.35;
     leaf.rotation.x = -Math.sin(angle) * 0.35;
     group.add(leaf);
@@ -212,130 +293,136 @@ function buildPlant(scene) {
     child.castShadow = true;
     child.receiveShadow = true;
   }
-  group.position.set(BOARD_HALF_W + 2.0, FLOOR_Y, TABLE_CENTER_Z - 0.2);
-  scene.add(group);
+  group.position.set(x, FLOOR_Y, z);
+  root.add(group);
 }
 
-function buildRug(scene) {
+function buildRug(root) {
   const rug = new THREE.Mesh(
-    new THREE.CircleGeometry(2.4, 32),
+    new THREE.CircleGeometry(1.0, 32),
     new THREE.MeshStandardMaterial({ map: rugTexture(), roughness: 0.95 })
   );
   rug.rotation.x = -Math.PI / 2;
-  rug.position.set(0, FLOOR_Y + 0.005, TABLE_CENTER_Z + 0.2);
+  rug.position.set(0, FLOOR_Y + 0.003, TABLE_CENTER_Z + 0.1);
   rug.receiveShadow = true;
-  scene.add(rug);
+  root.add(rug);
 }
 
-function buildWindowAndFrame(scene) {
-  const windowGroup = new THREE.Group();
-  const glow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.4, 1.9),
-    new THREE.MeshStandardMaterial({
-      map: nightWindowTexture(),
-      emissiveMap: nightWindowTexture(),
-      emissive: 0xffffff,
-      emissiveIntensity: 0.9,
-      roughness: 0.6,
-    })
-  );
-  windowGroup.add(glow);
+function buildWindow(root) {
+  const dayTex = skyTexture("day");
+  const eveningTex = skyTexture("evening");
 
-  const sillMat = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 0.7 });
-  const frameBorder = new THREE.Mesh(new THREE.BoxGeometry(1.55, 2.05, 0.06), sillMat);
-  frameBorder.position.z = -0.04;
-  windowGroup.add(frameBorder);
-
-  windowGroup.position.set(LEFT_WALL_X + 0.03, 1.9, TABLE_CENTER_Z - 1.0);
-  windowGroup.rotation.y = Math.PI / 2;
-  scene.add(windowGroup);
-
-  // Soft bokeh dots drifting in front of the window, gently flickering.
-  const bokehCount = 14;
-  const positions = new Float32Array(bokehCount * 3);
-  for (let i = 0; i < bokehCount; i++) {
-    positions[i * 3] = (Math.random() - 0.5) * 1.1;
-    positions[i * 3 + 1] = 1.1 + Math.random() * 1.6;
-    positions[i * 3 + 2] = TABLE_CENTER_Z - 1.0 + (Math.random() - 0.5) * 0.3;
-  }
-  const bokehGeo = new THREE.BufferGeometry();
-  bokehGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const bokehMat = new THREE.PointsMaterial({
-    color: 0xffd9a0,
-    size: 0.08,
-    transparent: true,
-    opacity: 0.5,
-    sizeAttenuation: true,
-    depthWrite: false,
+  const glowMat = new THREE.MeshStandardMaterial({
+    map: dayTex,
+    emissiveMap: dayTex,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.6,
+    roughness: 0.6,
   });
-  const bokeh = new THREE.Points(bokehGeo, bokehMat);
-  bokeh.position.x = LEFT_WALL_X + 0.1;
-  scene.add(bokeh);
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.5), glowMat);
 
-  const frameArt = new THREE.Mesh(
-    new THREE.BoxGeometry(0.7, 0.9, 0.04),
-    new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.6 })
+  const sillMat = new THREE.MeshStandardMaterial({ color: 0xf0ece0, roughness: 0.7 });
+  const border = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.65, 0.05), sillMat);
+  border.position.z = -0.035;
+  const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.5, 0.03), sillMat);
+  const mullionH = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.03, 0.03), sillMat);
+
+  const group = new THREE.Group();
+  group.add(border, glow, mullionV, mullionH);
+  group.position.set(0.55, 1.35, BACK_WALL_Z + 0.03);
+  for (const child of group.children) child.receiveShadow = true;
+  root.add(group);
+
+  return {
+    setEnvironment(mode) {
+      const tex = mode === "evening" ? eveningTex : dayTex;
+      glowMat.map = tex;
+      glowMat.emissiveMap = tex;
+      glowMat.emissiveIntensity = mode === "evening" ? 0.8 : 0.5;
+      glowMat.needsUpdate = true;
+    },
+  };
+}
+
+function buildWallArt(root, x, y, z, rotationY, tint) {
+  const frame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.55, 0.025),
+    new THREE.MeshStandardMaterial({ color: 0x3a3028, roughness: 0.6 })
   );
   const art = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.55, 0.75),
-    new THREE.MeshStandardMaterial({ color: 0x5a6a8a, roughness: 0.8 })
+    new THREE.PlaneGeometry(0.33, 0.45),
+    new THREE.MeshStandardMaterial({ color: tint, roughness: 0.85 })
   );
-  art.position.z = 0.03;
-  frameArt.add(art);
-  frameArt.position.set(1.6, 2.1, BACK_WALL_Z + 0.03);
-  scene.add(frameArt);
-
-  return { bokeh, bokehMat };
+  art.position.z = 0.02;
+  frame.add(art);
+  frame.position.set(x, y, z);
+  frame.rotation.y = rotationY;
+  frame.receiveShadow = true;
+  root.add(frame);
 }
 
-function buildEnclosure(scene) {
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x1a1612, roughness: 0.95 });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), wallMat);
+function buildEnclosure(root) {
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xe9ddc8, roughness: 0.92 });
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(RIGHT_WALL_X - LEFT_WALL_X, 20),
+    new THREE.MeshStandardMaterial({ map: parquetFloorTexture(), roughness: 0.6 })
+  );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = FLOOR_Y;
   floor.receiveShadow = true;
-  scene.add(floor);
+  root.add(floor);
 
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(30, 10), wallMat);
-  backWall.position.set(0, FLOOR_Y + 5, BACK_WALL_Z);
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(RIGHT_WALL_X - LEFT_WALL_X, 20), wallMat);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = CEILING_Y;
+  ceiling.receiveShadow = true;
+  root.add(ceiling);
+
+  const wallHeight = CEILING_Y - FLOOR_Y;
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(RIGHT_WALL_X - LEFT_WALL_X, wallHeight), wallMat);
+  backWall.position.set(0, FLOOR_Y + wallHeight / 2, BACK_WALL_Z);
   backWall.receiveShadow = true;
-  scene.add(backWall);
+  root.add(backWall);
 
-  const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(30, 10), wallMat);
+  const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(8, wallHeight), wallMat);
   leftWall.rotation.y = Math.PI / 2;
-  leftWall.position.set(LEFT_WALL_X, FLOOR_Y + 5, 0);
+  leftWall.position.set(LEFT_WALL_X, FLOOR_Y + wallHeight / 2, 0);
   leftWall.receiveShadow = true;
-  scene.add(leftWall);
+  root.add(leftWall);
+
+  const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(8, wallHeight), wallMat);
+  rightWall.rotation.y = -Math.PI / 2;
+  rightWall.position.set(RIGHT_WALL_X, FLOOR_Y + wallHeight / 2, 0);
+  rightWall.receiveShadow = true;
+  root.add(rightWall);
 }
 
-function buildLamp(scene) {
+function buildCeilingLamp(root) {
+  // group.position is the ceiling attachment point; everything below hangs
+  // DOWN into the room (negative local Y) from there.
   const group = new THREE.Group();
-  const baseMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.4, metalness: 0.6 });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.04, 16), baseMat);
-  group.add(base);
-
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.85, 8), baseMat);
-  pole.position.y = 0.45;
-  group.add(pole);
+  const cordMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5 });
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.5, 6), cordMat);
+  cord.position.y = -0.25;
+  group.add(cord);
 
   const shade = new THREE.Mesh(
-    new THREE.ConeGeometry(0.22, 0.28, 16, 1, true),
-    new THREE.MeshStandardMaterial({ color: 0x3a2e1e, roughness: 0.6, side: THREE.DoubleSide })
+    new THREE.ConeGeometry(0.16, 0.14, 20, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0xf0e8d8, roughness: 0.6, side: THREE.DoubleSide })
   );
-  shade.position.y = 0.95;
+  shade.position.y = -0.5;
   group.add(shade);
 
   const bulb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.07, 12, 12),
-    new THREE.MeshStandardMaterial({ color: 0xffdca0, emissive: 0xffc97a, emissiveIntensity: 2.0 })
+    new THREE.SphereGeometry(0.035, 12, 12),
+    new THREE.MeshStandardMaterial({ color: 0xffe9b0, emissive: 0xffc97a, emissiveIntensity: 0.6 })
   );
-  bulb.position.y = 0.9;
+  bulb.position.y = -0.53;
   group.add(bulb);
 
   for (const child of group.children) child.castShadow = true;
-  group.position.copy(LAMP_POSITION);
-  group.position.y = -TABLE_THICK;
-  scene.add(group);
+  group.position.set(0, CEILING_Y, 0.2);
+  root.add(group);
 }
 
 export function buildRoom(scene, tableTopY) {
@@ -349,18 +436,21 @@ export function buildRoom(scene, tableTopY) {
   buildEnclosure(root);
   buildTable(root);
   buildRug(root);
-  buildChair(root, -1.6);
+  buildChair(root, -0.85);
   buildBookshelf(root);
-  buildPlant(root);
-  buildLamp(root);
-  const { bokeh, bokehMat } = buildWindowAndFrame(root);
+  buildSofa(root, RIGHT_WALL_X - 0.5, -Math.PI / 2);
+  buildPlant(root, LEFT_WALL_X + 0.35, TABLE_CENTER_Z + 0.5, 1.1);
+  buildPlant(root, RIGHT_WALL_X - 0.3, BACK_WALL_Z + 0.5, 0.9);
+  buildPlant(root, BOARD_HALF_W + 1.0, TABLE_CENTER_Z - 0.3, 1.0);
+  buildCeilingLamp(root);
+  buildWallArt(root, RIGHT_WALL_X - 0.02, 1.5, TABLE_CENTER_Z - 0.5, -Math.PI / 2, 0x8a6a4a);
+  buildWallArt(root, RIGHT_WALL_X - 0.02, 1.5, TABLE_CENTER_Z + 0.6, -Math.PI / 2, 0x4a6a8a);
+  const window_ = buildWindow(root);
 
-  const clock = new THREE.Clock();
-  function update() {
-    const t = clock.getElapsedTime();
-    bokehMat.opacity = 0.35 + 0.25 * Math.abs(Math.sin(t * 0.8));
-    bokeh.rotation.y = Math.sin(t * 0.05) * 0.05;
-  }
-
-  return { update };
+  return {
+    update() {},
+    setEnvironment(mode) {
+      window_.setEnvironment(mode);
+    },
+  };
 }
