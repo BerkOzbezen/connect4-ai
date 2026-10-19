@@ -9,17 +9,17 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { BOARD_HALF_W, BOARD_HALF_H, BOARD_STAND_DROP } from "./board.js";
-import { buildRoom, TABLE_HEIGHT, CEILING_LAMP_BULB_Y } from "./room.js";
+import { buildRoom, CEILING_LAMP_BULB_Y } from "./room.js";
 
 export const TABLE_TOP_Y = 0;
 export const BOARD_CENTER_Y = TABLE_TOP_Y + BOARD_STAND_DROP;
 
-// A seated adult's eyes are roughly 1.15-1.2m above the floor; the table
-// surface (TABLE_TOP_Y) sits TABLE_HEIGHT above the floor, so the eye is
-// this far above the table top.
-const EYE_HEIGHT_ABOVE_TABLE = 1.175 - TABLE_HEIGHT;
-
 const FOV_DEG = 45;
+// The classic Connect Four view: nearly head-on, not looking down from
+// above. A few degrees of downward tilt still reads as "sitting at a
+// table" and keeps the board's top edge (and the opponent's head/shoulders
+// behind it) comfortably in frame.
+const TILT_DEG = 4;
 const FILL_FRACTION = 0.46; // board occupies ~40-50% of the binding screen axis
 const PADDING = 1.1; // extra margin so the frame/stand/bevel are never tight against the edge
 const MAX_YAW_DEG = 12;
@@ -133,10 +133,9 @@ export function createScene(canvas) {
   const breatheClock = new THREE.Clock();
 
   function placeCamera() {
-    const eyeY = TABLE_TOP_Y + EYE_HEIGHT_ABOVE_TABLE;
-    const dy = eyeY - BOARD_CENTER_Y;
-    const z = Math.sqrt(Math.max(0, framing.dist * framing.dist - dy * dy));
-    camera.position.set(0, eyeY, z);
+    const tilt = THREE.MathUtils.degToRad(TILT_DEG);
+    const dist = framing.dist;
+    camera.position.set(0, BOARD_CENTER_Y + dist * Math.sin(tilt), dist * Math.cos(tilt));
     camera.lookAt(0, BOARD_CENTER_Y, 0);
   }
   placeCamera();

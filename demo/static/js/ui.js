@@ -83,7 +83,7 @@ export function showGame(opponentNameTr) {
   menuScreen.classList.add("hidden");
   hud.classList.remove("hidden");
   endBanner.classList.add("hidden");
-  opponentNameEl.textContent = `Rakip: ${opponentNameTr}`;
+  opponentNameEl.textContent = `Rakip: Deniz (${opponentNameTr})`;
 }
 
 export function setStatus(text) {

@@ -3,8 +3,11 @@
 // win detection, AI moves); this file only drives the 3D view and the DOM.
 
 import * as THREE from "three";
-import { createScene, TABLE_TOP_Y } from "./scene.js";
-import { BoardView, COLS } from "./board.js";
+import { createScene, TABLE_TOP_Y, BOARD_CENTER_Y } from "./scene.js";
+import { BoardView, COLS, BOARD_HALF_H, colX } from "./board.js";
+import { CHAIR_Z, TABLE_CENTER_Z, TABLE_DEPTH } from "./room.js";
+import { Character } from "./character.js";
+import { PlayerHand } from "./hand.js";
 import { getAgents, getState, getAgentMove } from "./api.js";
 import * as ui from "./ui.js";
 
@@ -14,6 +17,31 @@ const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 const canvas = document.getElementById("scene-canvas");
 const { scene, camera, composer, updateCamera, setEnvironment, room } = createScene(canvas);
 const boardView = new BoardView(scene, { tableTopY: TABLE_TOP_Y });
+
+const BOARD_TOP_Y = BOARD_CENTER_Y + BOARD_HALF_H;
+
+const character = new Character(scene, {
+  boardTopY: BOARD_TOP_Y,
+  boardCenterY: BOARD_CENTER_Y,
+  // Anchored at table height, not literal seat height: the body's local
+  // y=0..0.3ish torso then naturally lands head/shoulders above the board
+  // from this near-head-on camera, with the lap/chair hidden behind the
+  // table exactly like a real photo of someone sitting across a table.
+  seatPosition: { x: 0, y: TABLE_TOP_Y, z: CHAIR_Z },
+});
+
+const hand = new PlayerHand(scene, {
+  boardTopY: BOARD_TOP_Y,
+  // Close to the camera, so perspective amplifies both position and size a
+  // lot more than it would at the board's distance -- keep offsets modest
+  // and the geometry itself small (see hand.js) or it dominates the frame.
+  anchor: { x: colX(6) + 0.1, y: TABLE_TOP_Y + 0.05, z: TABLE_CENTER_Z + 0.15 },
+});
+
+boardView.setupPiles({
+  human: { x: colX(6) + 0.3, y: TABLE_TOP_Y + 0.002, z: TABLE_CENTER_Z + TABLE_DEPTH / 2 - 0.22 },
+  ai: { x: colX(0) - 0.2, y: TABLE_TOP_Y + 0.002, z: TABLE_CENTER_Z - TABLE_DEPTH / 2 + 0.14 },
+});
 
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
@@ -76,6 +104,8 @@ function startNewGame() {
   game.phase = "human_turn";
 
   boardView.reset();
+  character.setIdle();
+  hand.setHoverColumn(null);
   ui.hideEndBanner();
   ui.showGame(game.agentName);
   ui.updateScore(game.score);
@@ -96,6 +126,15 @@ async function playColumn(col, player) {
   game.phase = "animating";
   boardView.setHighlight(null);
   const role = player === game.humanPlayer ? "human" : "ai";
+  boardView.piles[role]?.take();
+
+  if (role === "human") {
+    hand.setHoverColumn(col);
+    await hand.dropAndReturn();
+  } else {
+    await character.reachAndRelease(col);
+  }
+
   await boardView.dropPiece(col, row, role);
   game.colHeights[col] += 1;
   game.moves += String(col);
@@ -116,12 +155,30 @@ async function playColumn(col, player) {
   }
 }
 
+/** Columns the AI "considered most", most-considered first, with the move
+ * it actually picked last (so the eye-scan settles on it). Falls back to
+ * just the final move for agents with no analysis (random/heuristic). */
+function topCandidateColumns(analysis, finalMove) {
+  const scores = analysis.visits || analysis.q;
+  if (!scores) return [finalMove];
+  const ranked = scores
+    .map((v, col) => [col, v])
+    .filter(([, v]) => v !== null && v !== undefined)
+    .sort((a, b) => b[1] - a[1])
+    .map(([col]) => col);
+  const top = ranked.slice(0, 3).filter((col) => col !== finalMove);
+  top.push(finalMove);
+  return top;
+}
+
 async function triggerAiMove() {
   game.phase = "ai_turn";
-  ui.setStatus("Düşünüyor...");
+  ui.setStatus("Deniz düşünüyor...");
+  character.startThinking(game.legalCols);
   const t0 = performance.now();
   const resp = await getAgentMove(game.moves, game.agentId);
   const elapsed = performance.now() - t0;
+  character.setCandidateColumns(topCandidateColumns(resp.analysis, resp.move));
   const remaining = AI_THINK_MIN_MS - elapsed;
   if (remaining > 0) await sleep(remaining);
   ui.setStatus("");
@@ -135,14 +192,17 @@ function endGame(state) {
   if (state.result === "draw") {
     game.score.draw += 1;
     ui.showEndBanner("Berabere!");
+    character.react("draw");
   } else {
     const winner = state.result === "p1" ? 1 : 2;
     if (winner === game.humanPlayer) {
       game.score.me += 1;
       ui.showEndBanner("Kazandın!");
+      character.react("lose");
     } else {
       game.score.ai += 1;
-      ui.showEndBanner("Makine kazandı");
+      ui.showEndBanner("Deniz kazandı");
+      character.react("win");
     }
     if (state.winning_cells) boardView.highlightWin(state.winning_cells);
   }
@@ -166,6 +226,8 @@ function onPointerMove(event) {
   const col = pointerColumn(event);
   const valid = col !== null && game.legalCols.includes(col);
   boardView.setHighlight(valid ? col : null);
+  hand.setHoverColumn(valid ? col : null);
+  character.watchColumn(valid ? col : null);
 }
 
 function onClick(event) {
@@ -201,6 +263,8 @@ function createFpsCounter() {
 function tick() {
   const dt = clock.getDelta();
   boardView.update(dt);
+  character.update(dt);
+  hand.update(dt);
   updateCamera(dt);
   room.update(dt);
   composer.render();

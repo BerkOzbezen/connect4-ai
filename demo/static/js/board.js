@@ -33,7 +33,9 @@ export const BOARD_HALF_H = (ROWS * CELL) / 2 + FRAME_MARGIN;
 // that want the board resting on a table add this to the table-top Y.
 export const BOARD_STAND_DROP = BOARD_HALF_H + STAND_HEIGHT;
 
-function colX(col) {
+/** World-local X of a column's center (0-based, 0 = leftmost). Exported for
+ * character.js/hand.js, which both need to target columns precisely. */
+export function colX(col) {
   return (col - (COLS - 1) / 2) * CELL;
 }
 
@@ -145,10 +147,18 @@ export class BoardView {
     this._glowClock = 0;
     this._winSweepMesh = null;
     this._winSweepT = 0;
+    this._pileConfig = null;
+    this.piles = {};
   }
 
   _buildPanels() {
-    const material = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.5, metalness: 0.25 });
+    const material = new THREE.MeshPhysicalMaterial({
+      color: 0x2563eb,
+      roughness: 0.22,
+      metalness: 0.1,
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.3,
+    });
     const front = new THREE.Mesh(createPanelGeometry(PANEL_GAP / 2 + PANEL_THICK), material);
     const back = new THREE.Mesh(createPanelGeometry(-PANEL_GAP / 2), material);
     for (const panel of [front, back]) {
@@ -211,6 +221,49 @@ export class BoardView {
       this.highlights[c].material.opacity = active ? 0.16 : 0;
       this.highlights[c].visible = active;
     }
+  }
+
+  /** Decorative stacks of flat-lying pieces each player draws from --
+   * "human" (red, near the player's hand) and "ai" (yellow, near Deniz).
+   * `positions` is {human: {x,y,z}, ai: {x,y,z}} (world). Call once after
+   * construction; reset() replenishes both back to `count` automatically. */
+  setupPiles(positions, count = 21) {
+    this._pileConfig = { positions, count };
+    this._replenishPiles();
+  }
+
+  _replenishPiles() {
+    if (!this._pileConfig) return;
+    for (const role of ["human", "ai"]) {
+      if (this.piles[role]) this.scene.remove(this.piles[role].group);
+      this.piles[role] = this._buildPile(role, this._pileConfig.positions[role], this._pileConfig.count);
+    }
+  }
+
+  _buildPile(role, position, count) {
+    const group = new THREE.Group();
+    group.position.copy(position);
+    this.scene.add(group);
+    const material = role === "human" ? this.redMaterial : this.yellowMaterial;
+    const pieces = [];
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(this.pieceGeometry, material);
+      mesh.rotation.x = -Math.PI / 2; // lie flat, round face up, instead of standing in a slot
+      mesh.position.y = i * PIECE_THICK * 0.85;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      pieces.push(mesh);
+    }
+    return {
+      group,
+      /** Removes and returns the top piece's mesh (or null once empty). */
+      take() {
+        const mesh = pieces.pop();
+        if (mesh) group.remove(mesh);
+        return mesh ?? null;
+      },
+    };
   }
 
   /** Drop a piece into (col, row); resolves once it has settled. `role` is
@@ -290,6 +343,7 @@ export class BoardView {
     this.glowing = [];
     this._clearWinSweep();
     this.setHighlight(null);
+    this._replenishPiles();
   }
 
   update(dt) {

@@ -14,10 +14,14 @@ export const TABLE_DEPTH = 0.8;
 export const TABLE_THICK = 0.03;
 export const TABLE_LEG_HEIGHT = 0.72;
 export const TABLE_HEIGHT = TABLE_THICK + TABLE_LEG_HEIGHT; // 0.75m, floor to table-top
-const TABLE_CENTER_Z = 0.15; // table extends towards the camera from the board
+export const TABLE_CENTER_Z = 0.15; // table extends towards the camera from the board
 
 const FLOOR_Y = -TABLE_HEIGHT;
 const CEILING_Y = FLOOR_Y + 2.6;
+// Where the opponent character (character.js) sits, across the table from
+// the camera -- close enough that its arm can plausibly reach the board.
+export const CHAIR_Z = -0.42;
+export const CHAIR_SEAT_Y = FLOOR_Y + 0.46;
 // Table-top-relative Y of the ceiling pendant's bulb (see buildCeilingLamp)
 // -- scene.js positions its matching PointLight here.
 export const CEILING_LAMP_BULB_Y = CEILING_Y - 0.53;
@@ -60,7 +64,25 @@ function parquetFloorTexture() {
       for (let col = -1; col < 9; col++) {
         const base = 150 + Math.floor(Math.random() * 25);
         ctx.fillStyle = `rgb(${base}, ${base - 35}, ${base - 65})`;
-        ctx.fillRect(col * plank + offset, row * plank, plank - 2, plank - 2);
+        ctx.fillRect(col * plank + offset, row * plank, plank, plank);
+      }
+    }
+    // Thin, warm-toned seams (not black voids) between planks.
+    ctx.strokeStyle = "rgba(90, 60, 40, 0.35)";
+    ctx.lineWidth = 1;
+    for (let row = 0; row <= 8; row++) {
+      ctx.beginPath();
+      ctx.moveTo(0, row * plank);
+      ctx.lineTo(size, row * plank);
+      ctx.stroke();
+    }
+    for (let row = 0; row < 8; row++) {
+      const offset = (row % 2) * (plank / 2);
+      for (let col = -1; col < 9; col++) {
+        ctx.beginPath();
+        ctx.moveTo(col * plank + offset, row * plank);
+        ctx.lineTo(col * plank + offset, (row + 1) * plank);
+        ctx.stroke();
       }
     }
   });
@@ -80,44 +102,76 @@ function rugTexture() {
 
 function skyTexture(mode) {
   return canvasTexture(256, (ctx, size) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    const horizon = size * 0.62;
+
+    const grad = ctx.createLinearGradient(0, 0, 0, horizon);
     if (mode === "evening") {
       grad.addColorStop(0, "#2a2550");
-      grad.addColorStop(0.45, "#aa5a6a");
-      grad.addColorStop(0.75, "#e8945a");
-      grad.addColorStop(1, "#f6c478");
+      grad.addColorStop(0.5, "#aa5a6a");
+      grad.addColorStop(1, "#e8945a");
     } else {
       grad.addColorStop(0, "#5fa8e8");
-      grad.addColorStop(0.6, "#bfe0f5");
-      grad.addColorStop(1, "#e8f4e0");
+      grad.addColorStop(1, "#bfe0f5");
     }
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+    ctx.fillRect(0, 0, size, horizon);
 
-    // sun / sun glow
-    const sunY = mode === "evening" ? size * 0.72 : size * 0.22;
-    const sunX = size * 0.28;
-    const sunColor = mode === "evening" ? "255,210,140" : "255,250,220";
-    const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, size * 0.22);
-    glow.addColorStop(0, `rgba(${sunColor},0.95)`);
+    // sun / sun glow, low enough to sit near the horizon in both modes
+    const sunY = mode === "evening" ? horizon * 0.85 : horizon * 0.3;
+    const sunX = size * 0.26;
+    const sunColor = mode === "evening" ? "255,205,150" : "255,252,235";
+    const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, size * 0.2);
+    glow.addColorStop(0, `rgba(${sunColor},0.9)`);
     glow.addColorStop(1, `rgba(${sunColor},0)`);
     ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, size, size);
+    ctx.fillRect(0, 0, size, horizon);
 
-    // distant tree/building silhouette along the bottom
-    ctx.fillStyle = mode === "evening" ? "#20141c" : "#6a8a5a";
-    ctx.beginPath();
-    ctx.moveTo(0, size);
-    let x = 0;
-    while (x < size) {
-      const h = size * (0.08 + Math.random() * 0.1);
-      ctx.lineTo(x, size - h);
-      x += size * 0.08;
-      ctx.lineTo(x, size - h * 0.6);
+    // soft clouds (day only -- at dusk these would just muddy the gradient)
+    if (mode !== "evening") {
+      ctx.fillStyle = "rgba(255,255,255,0.75)";
+      const clouds = [
+        [0.62, 0.18, 0.1],
+        [0.78, 0.24, 0.07],
+        [0.15, 0.4, 0.08],
+        [0.4, 0.12, 0.06],
+      ];
+      for (const [cx, cy, cr] of clouds) {
+        for (let i = 0; i < 3; i++) {
+          ctx.beginPath();
+          ctx.ellipse(
+            size * cx + i * size * cr * 0.7,
+            size * cy,
+            size * cr,
+            size * cr * 0.55,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        }
+      }
     }
-    ctx.lineTo(size, size);
-    ctx.closePath();
-    ctx.fill();
+
+    // faint distant buildings, then rounded tree/hill silhouettes in front
+    ctx.fillStyle = mode === "evening" ? "#241522" : "#9fb3c8";
+    let bx = 0;
+    while (bx < size) {
+      const bw = size * (0.05 + Math.random() * 0.05);
+      const bh = size * (0.03 + Math.random() * 0.07);
+      ctx.fillRect(bx, horizon - bh, bw, bh);
+      bx += bw + size * 0.02;
+    }
+
+    ctx.fillStyle = mode === "evening" ? "#1c1220" : "#4f7a4f";
+    ctx.fillRect(0, horizon, size, size - horizon);
+    let tx = -size * 0.03;
+    while (tx < size) {
+      const r = size * (0.05 + Math.random() * 0.035);
+      ctx.beginPath();
+      ctx.arc(tx, horizon, r, Math.PI, 0);
+      ctx.fill();
+      tx += r * 1.3;
+    }
   });
 }
 
@@ -276,18 +330,37 @@ function buildPlant(root, x, z, scale = 1) {
   pot.position.y = 0.08 * scale;
   group.add(pot);
 
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x4a8a4a, roughness: 0.65 });
-  for (let i = 0; i < 7; i++) {
+  // A bushy round plant: overlapping, slightly squashed leaf-cluster
+  // spheres rather than pointy cones.
+  const leafColors = [0x4a8a4a, 0x579657, 0x3f7a3f];
+  const clusterCount = 9;
+  for (let i = 0; i < clusterCount; i++) {
+    const r = (0.08 + Math.random() * 0.05) * scale;
     const leaf = new THREE.Mesh(
-      new THREE.ConeGeometry(0.05 * scale, (0.28 + Math.random() * 0.14) * scale, 6),
-      leafMat
+      new THREE.SphereGeometry(r, 8, 6),
+      new THREE.MeshStandardMaterial({
+        color: leafColors[Math.floor(Math.random() * leafColors.length)],
+        roughness: 0.7,
+      })
     );
-    const angle = (i / 7) * Math.PI * 2;
-    leaf.position.set(Math.cos(angle) * 0.04 * scale, (0.3 + Math.random() * 0.08) * scale, Math.sin(angle) * 0.04 * scale);
-    leaf.rotation.z = Math.cos(angle) * 0.35;
-    leaf.rotation.x = -Math.sin(angle) * 0.35;
+    const angle = (i / clusterCount) * Math.PI * 2 + Math.random() * 0.4;
+    const radial = (0.03 + Math.random() * 0.07) * scale;
+    leaf.position.set(
+      Math.cos(angle) * radial,
+      (0.32 + Math.random() * 0.14) * scale,
+      Math.sin(angle) * radial
+    );
+    leaf.scale.y = 0.75;
     group.add(leaf);
   }
+  // One taller central cluster so the plant has a clear top.
+  const top = new THREE.Mesh(
+    new THREE.SphereGeometry(0.09 * scale, 8, 6),
+    new THREE.MeshStandardMaterial({ color: 0x4a8a4a, roughness: 0.7 })
+  );
+  top.position.y = 0.46 * scale;
+  top.scale.y = 0.8;
+  group.add(top);
 
   for (const child of group.children) {
     child.castShadow = true;
@@ -312,11 +385,15 @@ function buildWindow(root) {
   const dayTex = skyTexture("day");
   const eveningTex = skyTexture("evening");
 
+  // `map` alone (no emissiveMap) -- stacking the same bright-sky texture as
+  // BOTH the lit diffuse color and an unlit emissive glow double-exposes
+  // the sky, which bloom then smears into a washed-out white blob over the
+  // silhouette. A flat, modest emissive keeps the pane looking sunlit
+  // without re-adding the texture on top of itself.
   const glowMat = new THREE.MeshStandardMaterial({
     map: dayTex,
-    emissiveMap: dayTex,
     emissive: 0xffffff,
-    emissiveIntensity: 0.6,
+    emissiveIntensity: 0.12,
     roughness: 0.6,
   });
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.5), glowMat);
@@ -335,10 +412,8 @@ function buildWindow(root) {
 
   return {
     setEnvironment(mode) {
-      const tex = mode === "evening" ? eveningTex : dayTex;
-      glowMat.map = tex;
-      glowMat.emissiveMap = tex;
-      glowMat.emissiveIntensity = mode === "evening" ? 0.8 : 0.5;
+      glowMat.map = mode === "evening" ? eveningTex : dayTex;
+      glowMat.emissiveIntensity = mode === "evening" ? 0.25 : 0.12;
       glowMat.needsUpdate = true;
     },
   };
@@ -363,9 +438,13 @@ function buildWallArt(root, x, y, z, rotationY, tint) {
 
 function buildEnclosure(root) {
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xe9ddc8, roughness: 0.92 });
+  const floorTex = parquetFloorTexture();
+  floorTex.wrapS = THREE.RepeatWrapping;
+  floorTex.wrapT = THREE.RepeatWrapping;
+  floorTex.repeat.set(7, 32); // plank texture tiled, not stretched, across the whole floor
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(RIGHT_WALL_X - LEFT_WALL_X, 20),
-    new THREE.MeshStandardMaterial({ map: parquetFloorTexture(), roughness: 0.6 })
+    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.6 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = FLOOR_Y;
@@ -436,7 +515,7 @@ export function buildRoom(scene, tableTopY) {
   buildEnclosure(root);
   buildTable(root);
   buildRug(root);
-  buildChair(root, -0.85);
+  buildChair(root, CHAIR_Z);
   buildBookshelf(root);
   buildSofa(root, RIGHT_WALL_X - 0.5, -Math.PI / 2);
   buildPlant(root, LEFT_WALL_X + 0.35, TABLE_CENTER_Z + 0.5, 1.1);
