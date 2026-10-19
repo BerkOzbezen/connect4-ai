@@ -1,0 +1,144 @@
+"""FastAPI backend for the M8 3D demo: serves the static frontend and the
+small stateless API described in demo/DESIGN.md. Every endpoint replays the
+full move history it is given -- the server itself holds no game state.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from c4.board import H1, HEIGHT, WIDTH, Board, WINDOWS  # noqa: E402
+from c4.solver import SolverError  # noqa: E402
+
+from demo import agents_registry  # noqa: E402
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+app = FastAPI(title="Connect Four Demo")
+
+
+class StateRequest(BaseModel):
+    moves: str = ""
+
+
+class AgentMoveRequest(BaseModel):
+    moves: str = ""
+    agent: str
+
+
+class SolverRequest(BaseModel):
+    moves: str = ""
+
+
+def _parse_moves(moves: str) -> Board:
+    """Replay a 0-based column-digit string into a Board, raising
+    ValueError for anything that isn't a legal game (bad char, out-of-range
+    column, full column, or a move played after the game already ended)."""
+    board = Board.empty()
+    for ch in moves:
+        if not ch.isdigit():
+            raise ValueError(f"invalid move character: {ch!r}")
+        col = int(ch)
+        if col >= WIDTH:
+            raise ValueError(f"invalid column: {col}")
+        if board.is_terminal():
+            raise ValueError("game already finished before move sequence ends")
+        if not board.can_play(col):
+            raise ValueError(f"column {col} is full")
+        board = board.play(col)
+    return board
+
+
+def _winning_cells(board: Board) -> Optional[list[list[int]]]:
+    """[[col, row], ...] (4 cells) of the line that just won, or None if the
+    position isn't a win (not terminal, or a draw)."""
+    if board.result() != -1:
+        return None
+    winner_bits = board.mask ^ board.position  # the side that is NOT to move
+    for window in WINDOWS:
+        if (winner_bits & window) == window:
+            cells = []
+            for col in range(WIDTH):
+                for row in range(HEIGHT):
+                    bit = 1 << (col * H1 + row)
+                    if window & bit:
+                        cells.append([col, row])
+            return cells
+    return None  # pragma: no cover - unreachable if result() == -1 is correct
+
+
+def _result_str(board: Board) -> Optional[str]:
+    result = board.result()
+    if result is None:
+        return None
+    if result == 0:
+        return "draw"
+    # result == -1: the player NOT to move just won.
+    winner = 2 if board.current_player == 1 else 1
+    return f"p{winner}"
+
+
+@app.get("/api/agents")
+def api_agents():
+    return agents_registry.list_agents()
+
+
+@app.post("/api/state")
+def api_state(req: StateRequest):
+    try:
+        board = _parse_moves(req.moves)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "legal": board.legal_moves(),
+        "next_player": board.current_player,
+        "result": _result_str(board),
+        "winning_cells": _winning_cells(board),
+    }
+
+
+@app.post("/api/agent_move")
+def api_agent_move(req: AgentMoveRequest):
+    try:
+        board = _parse_moves(req.moves)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if board.is_terminal():
+        raise HTTPException(status_code=400, detail="game already finished")
+    if req.agent not in agents_registry.agent_ids():
+        raise HTTPException(status_code=404, detail=f"unknown agent: {req.agent!r}")
+
+    move, think_ms, analysis = agents_registry.select_move_with_analysis(req.agent, board)
+    return {"move": move, "think_ms": think_ms, "analysis": analysis}
+
+
+@app.post("/api/solver")
+def api_solver(req: SolverRequest):
+    try:
+        board = _parse_moves(req.moves)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        solver = agents_registry.get_solver()
+    except SolverError:
+        raise HTTPException(status_code=503, detail="solver not available")
+
+    if board.is_terminal():
+        return {"scores": [None] * WIDTH, "best": []}
+    scores = solver.analyze(board)
+    best = solver.best_moves(board)
+    return {"scores": [scores[col] for col in range(WIDTH)], "best": best}
+
+
+app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")

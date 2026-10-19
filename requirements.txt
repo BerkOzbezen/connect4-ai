@@ -9,3 +9,8 @@ matplotlib
 pyyaml
 tqdm
 pytest
+
+# M8 demo (demo/server.py)
+fastapi
+uvicorn
+httpx2  # needed by starlette.testclient / fastapi.testclient (tests/test_demo_api.py)

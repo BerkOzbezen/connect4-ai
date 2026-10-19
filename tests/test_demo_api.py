@@ -1,0 +1,166 @@
+"""Tests for the M8 demo's FastAPI backend (demo/server.py), per the test
+list in demo/DESIGN.md. Uses a single module-scoped TestClient so every
+agent/the solver is loaded (and cached by demo.agents_registry) at most
+once for the whole module.
+"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from c4.board import WIDTH, Board
+from demo import agents_registry
+from demo.server import app
+
+ALL_AGENT_IDS = agents_registry.agent_ids()
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def test_state_matches_board_for_several_sequences(client):
+    for moves in ["", "3", "33", "3342", "01234"]:
+        board = Board.from_moves(moves)
+        resp = client.post("/api/state", json={"moves": moves})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["legal"] == board.legal_moves()
+        assert data["next_player"] == board.current_player
+        assert data["result"] is None
+        assert data["winning_cells"] is None
+
+
+def test_state_detects_win_and_correct_winning_cells(client):
+    # Four in a column: col 0 played by the same player on moves 0,2,4,6.
+    moves = "0102030"  # X: 0,0,0,0 (col 0 four times) with O playing 1,2,3 between
+    board = Board.from_moves(moves)
+    assert board.result() == -1  # the player to move has just lost
+
+    resp = client.post("/api/state", json={"moves": moves})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["result"] == "p1"  # X (player 1) made the last move and won
+    assert data["legal"] == board.legal_moves()  # engine ignores terminal-ness, matches 1:1
+    cells = data["winning_cells"]
+    assert cells is not None and len(cells) == 4
+    # All four winning cells are column 0, rows 0..3.
+    assert sorted(cells) == [[0, 0], [0, 1], [0, 2], [0, 3]]
+
+
+def test_state_rejects_invalid_moves(client):
+    resp = client.post("/api/state", json={"moves": "9"})
+    assert resp.status_code == 400
+    resp = client.post("/api/state", json={"moves": "x"})
+    assert resp.status_code == 400
+
+
+@pytest.mark.parametrize("agent_id", ALL_AGENT_IDS)
+def test_agent_move_returns_legal_move(client, agent_id):
+    moves = "3342"
+    board = Board.from_moves(moves)
+    resp = client.post("/api/agent_move", json={"moves": moves, "agent": agent_id})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["move"] in board.legal_moves()
+    assert isinstance(data["think_ms"], (int, float))
+    assert data["think_ms"] >= 0
+
+
+@pytest.mark.parametrize("agent_id", ["az_s50", "td_cnn_d1"])
+def test_agent_move_finds_immediate_win(client, agent_id):
+    # X plays cols 0,1,2 (row 0); O plays col 6 three times (harmless stack).
+    # X to move: playing col 3 completes a horizontal four-in-a-row.
+    moves = "061626"
+    board = Board.from_moves(moves)
+    assert board.is_winning_move(3)
+
+    resp = client.post("/api/agent_move", json={"moves": moves, "agent": agent_id})
+    assert resp.status_code == 200
+    assert resp.json()["move"] == 3
+
+
+def test_agent_move_analysis_shape_az_mcts(client):
+    moves = "3342"
+    resp = client.post("/api/agent_move", json={"moves": moves, "agent": "az_s50"})
+    analysis = resp.json()["analysis"]
+    assert analysis["kind"] == "az_mcts"
+    assert len(analysis["visits"]) == WIDTH
+    assert len(analysis["q"]) == WIDTH
+    assert isinstance(analysis["value"], float)
+
+    board = Board.from_moves(moves)
+    legal = set(board.legal_moves())
+    for col in range(WIDTH):
+        if col in legal:
+            assert analysis["q"][col] is not None
+        else:
+            assert analysis["q"][col] is None
+
+
+def test_agent_move_analysis_shape_az_raw(client):
+    moves = "3342"
+    resp = client.post("/api/agent_move", json={"moves": moves, "agent": "az_s0"})
+    analysis = resp.json()["analysis"]
+    assert analysis["kind"] == "az_raw"
+    assert analysis["visits"] is None
+    assert len(analysis["q"]) == WIDTH
+    assert isinstance(analysis["value"], float)
+
+
+def test_agent_move_analysis_shape_search(client):
+    moves = "3342"
+    board = Board.from_moves(moves)
+    legal = set(board.legal_moves())
+    for agent_id in ["minimax6", "td_linear", "td_cnn_d1", "td_cnn_d3"]:
+        resp = client.post("/api/agent_move", json={"moves": moves, "agent": agent_id})
+        analysis = resp.json()["analysis"]
+        assert analysis["kind"] == "search"
+        assert analysis["visits"] is None
+        assert len(analysis["q"]) == WIDTH
+        assert isinstance(analysis["value"], float)
+        for col in range(WIDTH):
+            if col not in legal:
+                assert analysis["q"][col] is None
+
+
+def test_agent_move_analysis_shape_minimal(client):
+    moves = "3342"
+    for agent_id in ["random", "heuristic"]:
+        resp = client.post("/api/agent_move", json={"moves": moves, "agent": agent_id})
+        analysis = resp.json()["analysis"]
+        assert analysis == {"kind": "none", "visits": None, "q": None, "value": None}
+
+
+def test_agent_move_unknown_agent_404(client):
+    resp = client.post("/api/agent_move", json={"moves": "3342", "agent": "nope"})
+    assert resp.status_code == 404
+
+
+def test_agent_move_rejects_finished_game(client):
+    moves = "0102030"
+    resp = client.post("/api/agent_move", json={"moves": moves, "agent": "random"})
+    assert resp.status_code == 400
+
+
+def test_solver_returns_scores(client):
+    resp = client.post("/api/solver", json={"moves": ""})
+    if resp.status_code == 503:
+        pytest.skip("solver executable not available in this environment")
+    data = resp.json()
+    assert len(data["scores"]) == WIDTH
+    assert 3 in data["best"]  # center column is the known winning first move
+
+
+def test_solver_unavailable_returns_503(client, monkeypatch):
+    from c4.solver import SolverError
+
+    def _raise():
+        raise SolverError("solver executable not found")
+
+    monkeypatch.setattr(agents_registry, "get_solver", _raise)
+    resp = client.post("/api/solver", json={"moves": ""})
+    assert resp.status_code == 503

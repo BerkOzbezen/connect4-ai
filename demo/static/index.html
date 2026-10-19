@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <title>Makineye Karşı Connect Four</title>
+  <link rel="stylesheet" href="css/ui.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="scene-canvas"></canvas>
+
+  <!-- Başlangıç menüsü -->
+  <div id="menu-screen" class="overlay">
+    <div class="panel menu-panel">
+      <h1>Makineye Karşı Connect Four</h1>
+      <p class="subtitle">Sıfırdan kendi kendine öğrenen bir yapay zekaya karşı oynayın.</p>
+
+      <h2>Rakip seçin</h2>
+      <div id="agent-cards" class="agent-cards"></div>
+
+      <h2>Kim başlasın?</h2>
+      <div class="radio-row" id="starter-row">
+        <label><input type="radio" name="starter" value="me" checked /> Ben</label>
+        <label><input type="radio" name="starter" value="ai" /> Yapay zeka</label>
+        <label><input type="radio" name="starter" value="random" /> Rastgele</label>
+      </div>
+
+      <button id="start-game-btn" class="primary-btn">Oyuna başla</button>
+    </div>
+  </div>
+
+  <!-- Oyun içi üst bar -->
+  <div id="game-hud" class="hud hidden">
+    <div class="score">Sen <span id="score-me">0</span> — Makine <span id="score-ai">0</span> — Berabere <span id="score-draw">0</span></div>
+    <div class="opponent-name" id="opponent-name"></div>
+    <div class="status" id="status-line"></div>
+    <div class="hud-buttons">
+      <button id="new-game-btn">Yeni oyun</button>
+      <button id="menu-btn">Menü</button>
+    </div>
+  </div>
+
+  <!-- Bitiş bandı -->
+  <div id="end-banner" class="end-banner hidden">
+    <div class="end-message" id="end-message"></div>
+    <button id="retry-btn" class="primary-btn">Tekrar</button>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

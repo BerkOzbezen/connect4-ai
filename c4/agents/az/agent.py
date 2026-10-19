@@ -11,7 +11,7 @@ import torch
 from c4.agents.base import Agent
 from c4.agents.az.mcts import run_mcts, root_q
 from c4.agents.az.net import AZNet, evaluate_boards, make_evaluator
-from c4.board import Board
+from c4.board import WIDTH, Board
 
 
 def default_device() -> torch.device:
@@ -94,3 +94,29 @@ class AZAgent(Agent):
             return {c: probs[c] for c in board.legal_moves()}
         roots = run_mcts(self._evaluator, [board], sims=self.sims, c_puct=self.c_puct, q_init=self.q_init)
         return root_q(roots[0], self.q_init)
+
+    def analyze(self, board: Board) -> dict:
+        """Root visit distribution, per-column Q, and the network's raw root
+        value estimate -- everything the M8 demo's "thinking" display needs.
+        Backward-compatible addition: does not change select_move/move_scores.
+
+        ``visits``: length-WIDTH visit counts (None if sims=0, no tree is
+        built). ``q``: length-WIDTH, None for illegal columns (root Q when
+        sims>0, else the raw masked policy probability). ``value``: the raw
+        network value V(board), independent of search depth.
+        """
+        legal = set(board.legal_moves())
+        policy, value = evaluate_boards(self.net, [board], self.device)
+        net_value = float(value[0])
+
+        if self.sims == 0:
+            probs = policy[0].cpu().tolist()
+            q = [probs[c] if c in legal else None for c in range(WIDTH)]
+            return {"visits": None, "q": q, "value": net_value}
+
+        roots = run_mcts(self._evaluator, [board], sims=self.sims, c_puct=self.c_puct, q_init=self.q_init)
+        root = roots[0]
+        visits = [root.children[c].N if c in root.children else 0 for c in range(WIDTH)]
+        qvals = root_q(root, self.q_init)
+        q = [qvals.get(c) if c in legal else None for c in range(WIDTH)]
+        return {"visits": visits, "q": q, "value": net_value}
