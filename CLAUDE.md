@@ -123,4 +123,4 @@ connect4-ai/
 - [x] M5: AlphaZero-lite (MCTS + ağ) + eğitim
 - [x] M6: Deneyler: ablation, hata analizi, zugzwang (tek-çift tehdit) testi
 - [x] M7: Grafikler + rapor için tablolar
-- [ ] M8: 3D demo oyunu (Three.js, yerel Python sunucu üzerinden AZ ajanı, birinci şahıs kamera, el animasyonu, rakip karakter, ajanın düşüncesini gösteren hologram göstergeler)
+- [x] M8: 3D demo oyunu (Three.js, yerel Python sunucu üzerinden AZ ajanı, birinci şahıs kamera, hayalet taş, rakip karakter "Berk", ajanın düşüncesini gösteren hologram göstergeler)

@@ -1,17 +1,20 @@
-// Game loop and state machine for the M8.1 skeleton: menu -> play -> end
-// banner -> menu/replay. Talks to the backend for all rules (legal moves,
-// win detection, AI moves); this file only drives the 3D view and the DOM.
+// Game loop and state machine: menu -> play -> end banner -> menu/replay,
+// plus the M8.4 "demo mode" (AI vs AI, auto-looping). Talks to the backend
+// for all rules (legal moves, win detection, AI moves, threats); this file
+// only drives the 3D view and the DOM.
 
 import * as THREE from "three";
 import { createScene, TABLE_TOP_Y, BOARD_CENTER_Y } from "./scene.js";
 import { BoardView, COLS, ROWS, BOARD_HALF_H, BOARD_HALF_W, colX, rowY, HOLE_RADIUS } from "./board.js";
 import { CHAIR_Z, TABLE_CENTER_Z, TABLE_DEPTH } from "./room.js";
 import { Character } from "./character.js";
-import { PlayerHand } from "./hand.js";
-import { getAgents, getState, getAgentMove } from "./api.js";
+import { Hologram } from "./hologram.js";
+import { getAgents, getState, getAgentMove, getSolverHint } from "./api.js";
 import * as ui from "./ui.js";
 
 const AI_THINK_MIN_MS = 700;
+const DEMO_THINK_MS = { slow: 1400, normal: 700, fast: 250 };
+const THREAT_REACTION_MS = 900;
 const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 
 const canvas = document.getElementById("scene-canvas");
@@ -31,21 +34,18 @@ const character = new Character(scene, {
   seatPosition: { x: 0, y: TABLE_TOP_Y + 0.08, z: CHAIR_Z },
 });
 
-const hand = new PlayerHand(scene, {
-  boardTopY: BOARD_TOP_Y,
-  // Idles on the table next to the red pile, lower-right of frame.
-  restPosition: { x: colX(6) + 0.24, y: TABLE_TOP_Y + 0.07, z: TABLE_CENTER_Z + TABLE_DEPTH / 2 - 0.2 },
-});
+const hologram = new Hologram(scene, { tableTopY: TABLE_TOP_Y });
 
 boardView.setupPiles({
-  human: { x: colX(6) + 0.3, y: TABLE_TOP_Y + 0.002, z: TABLE_CENTER_Z + TABLE_DEPTH / 2 - 0.22 },
-  ai: { x: colX(0) - 0.2, y: TABLE_TOP_Y + 0.002, z: TABLE_CENTER_Z - TABLE_DEPTH / 2 + 0.14 },
+  human: { x: colX(6) + 0.19, y: TABLE_TOP_Y + 0.002, z: TABLE_CENTER_Z + TABLE_DEPTH / 2 - 0.3 },
+  ai: { x: colX(0) - 0.19, y: TABLE_TOP_Y + 0.002, z: TABLE_CENTER_Z - TABLE_DEPTH / 2 + 0.14 },
 });
 
 // Persistent hook for automated visual-regression checks (headless
-// Playwright scripts): screen-projecting the board's top edge / Deniz's
-// face points / the hand's bounding box, scanning what's visible behind
-// the board for stray red/yellow hues, etc. Inert unless ?debug=1.
+// Playwright scripts): screen-projecting the board's top edge / Berk's
+// face points, scanning what's visible behind the board for stray
+// red/yellow hues, driving the hologram/ghost piece deterministically, etc.
+// Inert unless ?debug=1.
 if (DEBUG) {
   window.__debug = {
     THREE,
@@ -53,7 +53,7 @@ if (DEBUG) {
     camera,
     boardView,
     character,
-    hand,
+    hologram,
     BOARD_TOP_Y,
     BOARD_HALF_W,
     BOARD_HALF_H,
@@ -70,7 +70,9 @@ const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 
 const game = {
+  mode: "normal", // "normal" | "demo"
   agentId: null,
+  agentName: "",
   humanPlayer: 1,
   aiPlayer: 2,
   moves: "",
@@ -78,7 +80,13 @@ const game = {
   legalCols: [],
   phase: "menu", // menu | human_turn | ai_turn | animating | over
   score: { me: 0, ai: 0, draw: 0 },
-  agentName: "",
+  demoScore: { me: 0, ai: 0, draw: 0 },
+  demoRedAgentId: null,
+  demoYellowAgentId: null,
+  demoSpeed: "normal",
+  demoTimer: null,
+  lastThreats: { mover: [], waiting: [] },
+  solverAvailable: false,
 };
 
 function sleep(ms) {
@@ -90,14 +98,28 @@ function sleep(ms) {
 async function init() {
   const agents = await getAgents();
   ui.renderAgentCards(agents);
+  ui.renderDemoAgentOptions(agents);
+  ui.renderAboutAgentList(agents);
   game.agentsById = Object.fromEntries(agents.map((a) => [a.id, a]));
+
+  try {
+    await getSolverHint("");
+    game.solverAvailable = true;
+  } catch (err) {
+    game.solverAvailable = err.status !== 503;
+    if (!game.solverAvailable) ui.hideSolverHintOption();
+  }
 
   ui.onStartGame(() => startNewGame());
   ui.onNewGame(() => startNewGame());
+  ui.onStartDemo(() => startDemoGame());
   ui.onBackToMenu(() => {
+    stopDemo();
     game.phase = "menu";
     ui.showMenu();
   });
+  ui.onAboutOpen(() => ui.showAbout());
+  ui.onAboutClose(() => ui.hideAbout());
 
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("click", onClick);
@@ -107,7 +129,22 @@ async function init() {
   requestAnimationFrame(tick);
 }
 
+function commonResetState() {
+  game.moves = "";
+  game.colHeights.fill(0);
+  game.legalCols = Array.from({ length: COLS }, (_, i) => i);
+  game.lastThreats = { mover: [], waiting: [] };
+  boardView.reset();
+  character.setIdle();
+  hologram.hide();
+  ui.hideEndBanner();
+  ui.updateWinProb(null);
+  ui.setStatus("");
+}
+
 function startNewGame() {
+  clearTimeout(game.demoTimer);
+  game.mode = "normal";
   const agentId = ui.getSelectedAgentId();
   const starter = ui.getStarterChoice();
 
@@ -120,39 +157,66 @@ function startNewGame() {
   game.agentName = game.agentsById[agentId]?.name_tr ?? agentId;
   game.humanPlayer = humanStarts ? 1 : 2;
   game.aiPlayer = humanStarts ? 2 : 1;
-  game.moves = "";
-  game.colHeights.fill(0);
-  game.legalCols = Array.from({ length: COLS }, (_, i) => i);
-  game.phase = "human_turn";
-
-  boardView.reset();
-  character.setIdle();
-  hand.setHoverColumn(null);
-  ui.hideEndBanner();
+  commonResetState();
   ui.showGame(game.agentName);
   ui.updateScore(game.score);
-  ui.setStatus("");
 
   if (game.aiPlayer === 1) {
-    triggerAiMove();
+    runAgentTurn(1);
+  } else {
+    game.phase = "human_turn";
+    maybeFetchSolverHint();
   }
+}
+
+function startDemoGame() {
+  game.demoScore = { me: 0, ai: 0, draw: 0 };
+  beginDemoRound();
+}
+
+function beginDemoRound() {
+  clearTimeout(game.demoTimer);
+  game.mode = "demo";
+  game.humanPlayer = 1; // red / ghost-piece side
+  game.aiPlayer = 2; // yellow / Berk side
+  game.demoRedAgentId = ui.getDemoRedAgentId();
+  game.demoYellowAgentId = ui.getDemoYellowAgentId();
+  game.demoSpeed = ui.getDemoSpeed();
+  commonResetState();
+
+  const redName = game.agentsById[game.demoRedAgentId]?.name_tr ?? game.demoRedAgentId;
+  const yellowName = game.agentsById[game.demoYellowAgentId]?.name_tr ?? game.demoYellowAgentId;
+  ui.showDemoGame(redName, yellowName);
+  ui.updateScore(game.demoScore);
+  runAgentTurn(1);
+}
+
+function stopDemo() {
+  clearTimeout(game.demoTimer);
+  if (game.mode !== "demo") return;
+  game.mode = "normal";
+  game.phase = "menu";
+  character.setIdle();
+  boardView.setGhostColumn(null);
+  hologram.hide();
+  ui.hideDemoBadge();
 }
 
 // -- turn handling -------------------------------------------------------
 
 async function playColumn(col, player) {
-  if (game.phase === "animating" || game.phase === "over") return;
+  if (game.phase === "animating" || game.phase === "over" || game.phase === "menu") return;
   const row = game.colHeights[col];
   if (row >= 6) return;
 
   game.phase = "animating";
   boardView.setHighlight(null);
+  hologram.clearHint();
   const role = player === game.humanPlayer ? "human" : "ai";
   boardView.piles[role]?.take();
 
   if (role === "human") {
-    hand.setHoverColumn(col);
-    await hand.dropAndReturn();
+    boardView.setGhostColumn(null);
   } else {
     await character.reachAndRelease(col);
   }
@@ -163,17 +227,61 @@ async function playColumn(col, player) {
 
   const state = await getState(game.moves);
   game.legalCols = state.legal;
+  const prevThreats = game.lastThreats;
+  game.lastThreats = state.threats;
 
   if (state.result !== null) {
     endGame(state);
     return;
   }
 
-  if (state.next_player === game.humanPlayer) {
+  await reactToThreats(player, prevThreats, state.threats);
+  if (game.phase === "menu") return; // stopped (e.g. demo) while reacting
+
+  if (game.mode === "demo") {
+    runAgentTurn(state.next_player);
+  } else if (state.next_player === game.humanPlayer) {
     game.phase = "human_turn";
     ui.setStatus("");
+    hologram.setDim(true);
+    maybeFetchSolverHint();
   } else {
-    triggerAiMove();
+    runAgentTurn(game.aiPlayer);
+  }
+}
+
+/** Compares the immediate-win columns just before/after a move to drive
+ * Berk's threat reactions (M8.4): he smiles when his own move just created
+ * a new winning threat, looks surprised when the opponent's move blocked
+ * one of his threats, and looks worried when the opponent's move just
+ * created a new threat of their own. `prevThreats`/`newThreats` are
+ * {mover, waiting} from /api/state, computed relative to whoever was to
+ * move at that position (see demo/server.py's `_threats`). */
+async function reactToThreats(moverPlayer, prevThreats, newThreats) {
+  const moverBefore = new Set(prevThreats.mover);
+  const moverAfter = new Set(newThreats.waiting);
+
+  if (moverPlayer === game.aiPlayer) {
+    const gained = [...moverAfter].some((c) => !moverBefore.has(c));
+    if (gained) {
+      character.react("threat");
+      await sleep(THREAT_REACTION_MS);
+    }
+    return;
+  }
+
+  const otherBefore = new Set(prevThreats.waiting);
+  const otherAfter = new Set(newThreats.mover);
+  const blocked = [...otherBefore].some((c) => !otherAfter.has(c));
+  if (blocked) {
+    character.react("block");
+    await sleep(THREAT_REACTION_MS);
+    return;
+  }
+  const gained = [...moverAfter].some((c) => !moverBefore.has(c));
+  if (gained) {
+    character.react("worried");
+    await sleep(THREAT_REACTION_MS);
   }
 }
 
@@ -193,42 +301,106 @@ function topCandidateColumns(analysis, finalMove) {
   return top;
 }
 
-async function triggerAiMove() {
+/** Runs one agent's turn (normal-mode Berk, or either side in demo mode)
+ * end-to-end: thinking pose/status (Berk only), the hologram/win-probability
+ * update, the minimum think-time pause, the drop animation (Berk's arm, or
+ * a brief ghost-piece "aim" for the other side), then hands off to
+ * playColumn(). */
+async function runAgentTurn(player) {
+  const isBerk = player === game.aiPlayer;
+  const agentId = game.mode === "demo" ? (player === 1 ? game.demoRedAgentId : game.demoYellowAgentId) : game.agentId;
+  const minThinkMs = game.mode === "demo" ? DEMO_THINK_MS[game.demoSpeed] : AI_THINK_MIN_MS;
+
   game.phase = "ai_turn";
-  ui.setStatus("Deniz düşünüyor...");
-  character.startThinking(game.legalCols);
+  if (isBerk) {
+    ui.setStatus("Berk düşünüyor...");
+    character.startThinking(game.legalCols);
+  }
+  if (ui.getHologramToggle()) hologram.resetForThinking();
+
   const t0 = performance.now();
-  const resp = await getAgentMove(game.moves, game.agentId);
+  const resp = await getAgentMove(game.moves, agentId);
+  if (game.phase === "menu") return; // stopped mid-think
   const elapsed = performance.now() - t0;
-  character.setCandidateColumns(topCandidateColumns(resp.analysis, resp.move));
-  const remaining = AI_THINK_MIN_MS - elapsed;
+
+  if (ui.getHologramToggle()) {
+    hologram.showThinking(Hologram.heightsFromAnalysis(resp.analysis), resp.move);
+  } else {
+    hologram.hide();
+  }
+  if (isBerk) {
+    const value = resp.analysis && resp.analysis.value !== null && resp.analysis.value !== undefined ? resp.analysis.value : null;
+    ui.updateWinProb(value);
+    character.setCandidateColumns(topCandidateColumns(resp.analysis, resp.move));
+  }
+
+  const remaining = minThinkMs - elapsed;
   if (remaining > 0) await sleep(remaining);
+  if (game.phase === "menu") return; // stopped while waiting
   ui.setStatus("");
-  await playColumn(resp.move, game.aiPlayer);
+
+  if (!isBerk) {
+    boardView.setGhostColumn(resp.move);
+    if (game.mode === "demo") await sleep(Math.min(300, minThinkMs));
+  }
+  if (game.phase === "menu") return;
+  await playColumn(resp.move, player);
+}
+
+async function maybeFetchSolverHint() {
+  hologram.clearHint();
+  if (game.mode === "demo" || !game.solverAvailable || !ui.getSolverHintToggle()) return;
+  try {
+    const data = await getSolverHint(game.moves);
+    if (game.phase === "human_turn") hologram.showHint(data.best);
+  } catch (err) {
+    // Transient solver hiccup -- not worth surfacing to the player.
+  }
 }
 
 function endGame(state) {
   game.phase = "over";
   ui.setStatus("");
+  hologram.setDim(true);
+  hologram.clearHint();
 
+  const score = game.mode === "demo" ? game.demoScore : game.score;
+  let message;
   if (state.result === "draw") {
-    game.score.draw += 1;
-    ui.showEndBanner("Berabere!");
+    score.draw += 1;
+    message = "Berabere!";
     character.react("draw");
   } else {
     const winner = state.result === "p1" ? 1 : 2;
-    if (winner === game.humanPlayer) {
-      game.score.me += 1;
-      ui.showEndBanner("Kazandın!");
+    if (game.mode === "demo") {
+      if (winner === game.aiPlayer) {
+        score.ai += 1;
+        message = "Sarı (Berk) kazandı";
+        character.react("win");
+      } else {
+        score.me += 1;
+        message = "Kırmızı kazandı";
+        character.react("lose");
+      }
+    } else if (winner === game.humanPlayer) {
+      score.me += 1;
+      message = "Kazandın!";
       character.react("lose");
     } else {
-      game.score.ai += 1;
-      ui.showEndBanner("Deniz kazandı");
+      score.ai += 1;
+      message = "Berk kazandı";
       character.react("win");
     }
     if (state.winning_cells) boardView.highlightWin(state.winning_cells);
   }
-  ui.updateScore(game.score);
+  ui.showEndBanner(message);
+  ui.updateScore(score);
+
+  if (game.mode === "demo") {
+    game.demoTimer = setTimeout(() => {
+      if (game.mode === "demo") beginDemoRound();
+    }, 3000);
+  }
 }
 
 // -- input: pointer hover/click + number keys ----------------------------
@@ -248,7 +420,7 @@ function onPointerMove(event) {
   const col = pointerColumn(event);
   const valid = col !== null && game.legalCols.includes(col);
   boardView.setHighlight(valid ? col : null);
-  hand.setHoverColumn(valid ? col : null);
+  boardView.setGhostColumn(valid ? col : null);
   character.watchColumn(valid ? col : null);
 }
 
@@ -261,6 +433,11 @@ function onClick(event) {
 }
 
 function onKeyDown(event) {
+  if (game.mode === "demo") {
+    stopDemo();
+    ui.showMenu();
+    return;
+  }
   if (game.phase !== "human_turn") return;
   const col = Number(event.key) - 1;
   if (Number.isInteger(col) && col >= 0 && col < COLS && game.legalCols.includes(col)) {
@@ -286,7 +463,7 @@ function tick() {
   const dt = clock.getDelta();
   boardView.update(dt);
   character.update(dt);
-  hand.update(dt);
+  hologram.update(dt);
   updateCamera(dt);
   room.update(dt);
   composer.render();

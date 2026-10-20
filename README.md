@@ -43,3 +43,32 @@ curl -L -o third_party/bin/7x6.book https://github.com/PascalPons/connect4/relea
 
 `third_party/bin/` git'e alınmaz (`.gitignore`); her ortamda yukarıdaki iki komutla yeniden
 üretilir.
+
+## Demo: "Makineye Karşı Connect Four"
+
+Eğitilmiş gerçek ajanlara karşı tarayıcıda oynanabilen, atmosferli bir 3D Connect Four demosu
+(bkz. `demo/DESIGN.md`). Dış model/asset dosyası yok -- oda, tahta, karakter ve hologram tamamen
+procedural olarak (three.js ile) üretilir; internet bağlantısı gerektirmez.
+
+Çalıştırmak için (proje kökünden, `.venv` kurulu olmalı):
+
+```powershell
+.\start_demo.ps1
+```
+
+Bu, `127.0.0.1:8000` adresinde bir FastAPI sunucusu başlatır ve tarayıcıyı otomatik açar.
+Ajanlar (ve GPU varsa onun checkpoint'leri) ilk istekte tembel yüklenir, bu yüzden sunucu hemen
+açılır ama bir ajanla ilk hamle birkaç saniye sürebilir.
+
+**Özellikler:**
+- Gerçek dünya ölçeğinde 3D sahne: oturma odası, masa, mavi plastik tahta, gerçek yerçekimiyle
+  düşen taşlar.
+- Rakip karakter "Berk": yüz ifadeleri, göz takibi, düşünürken sütunlar arasında bakış gezintisi,
+  kazanma/kaybetme/tehdit tepkileri.
+- Hologram: Berk düşünürken her sütun için bir "ne kadar beğendiği" çubuğu + kazanma tahmini
+  yüzdesi; isteğe bağlı solver ipucu (teorik en iyi sütun).
+- Demo modu: iki yapay zekayı birbirine karşı izleyin (video çekimi için) -- hız ayarlanabilir,
+  oyun bitince otomatik yeniden başlar.
+- "Hakkında" paneli: projenin özeti ve solver'a karşı elde edilen gerçek sonuçlar.
+
+Ekran görüntüleri eklenecekse `reports/figures/` altına konur (diğer rapor grafikleriyle birlikte).

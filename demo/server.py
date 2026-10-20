@@ -78,6 +78,21 @@ def _winning_cells(board: Board) -> Optional[list[list[int]]]:
     return None  # pragma: no cover - unreachable if result() == -1 is correct
 
 
+def _threats(board: Board) -> dict:
+    """Immediate-win columns for the character reaction system (M8.4):
+    ``mover`` = legal columns where the player to move would win right now;
+    ``waiting`` = legal columns where the player NOT to move would win if it
+    were their turn. Empty on a terminal board (no "next move" to react to).
+    """
+    if board.is_terminal():
+        return {"mover": [], "waiting": []}
+    legal = board.legal_moves()
+    return {
+        "mover": [col for col in legal if board.is_winning_move(col)],
+        "waiting": [col for col in legal if board.is_winning_move_for_opponent(col)],
+    }
+
+
 def _result_str(board: Board) -> Optional[str]:
     result = board.result()
     if result is None:
@@ -105,6 +120,7 @@ def api_state(req: StateRequest):
         "next_player": board.current_player,
         "result": _result_str(board),
         "winning_cells": _winning_cells(board),
+        "threats": _threats(board),
     }
 
 

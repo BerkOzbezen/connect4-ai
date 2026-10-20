@@ -1,4 +1,4 @@
-// "Deniz": the opponent character. Nintendo Mii / Playmobil-style -- big
+// "Berk": the opponent character. Nintendo Mii / Playmobil-style -- big
 // round head, simple sweater body, chunky 2-segment arms, no attempt at
 // realism (a realistic human face at this scale reads as unsettling, not
 // charming). Pure procedural geometry, no external assets.
@@ -10,7 +10,7 @@
 //   startThinking(legalCols)           -- furrowed brow, glances between columns
 //   setCandidateColumns(cols)          -- once the AI's analysis is known, glance these instead
 //   reachAndRelease(col) -> Promise    -- resolves the instant the piece should start falling
-//   react(kind)                        -- "win" | "lose" | "draw" | "block" | "threat"
+//   react(kind)                        -- "win" | "lose" | "draw" | "block" | "threat" | "worried"
 
 import * as THREE from "three";
 import { colX } from "./board.js";
@@ -19,7 +19,7 @@ import { solveTwoBoneIK, orientSegment, easeInOutQuad, Timer, clamp01 } from "./
 const SKIN = 0xe8b894;
 const HAIR = 0x4a3222;
 // Deliberately NOT red or yellow -- those are reserved for the pieces, and
-// Deniz's own sweater is visible through the board's holes at this scale.
+// Berk's own sweater is visible through the board's holes at this scale.
 // A calm petrol green stays clearly distinct from both piece colors.
 const SWEATER = 0x2d5a4f;
 const MOUTH_COLOR = 0x6b3a2e;
@@ -457,7 +457,10 @@ export class Character {
     else if (kind === "draw") this._setMouth("neutral");
     else if (kind === "block") this._setMouth("o");
     else if (kind === "threat") this._setMouth("smile");
-    this._setBrows(kind === "lose" ? -0.25 : kind === "block" ? 0.2 : 0, kind === "block" ? 0.01 : 0);
+    else if (kind === "worried") this._setMouth("neutral");
+    const rotZ = kind === "lose" ? -0.25 : kind === "block" ? 0.2 : kind === "worried" ? -0.15 : 0;
+    const yOff = kind === "block" ? 0.01 : kind === "worried" ? 0.016 : 0;
+    this._setBrows(rotZ, yOff);
     this._reactBounce = 0;
   }
 

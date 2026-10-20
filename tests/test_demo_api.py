@@ -34,6 +34,43 @@ def test_state_matches_board_for_several_sequences(client):
         assert data["winning_cells"] is None
 
 
+def test_state_threats_mover_detects_own_immediate_win(client):
+    # X stacks three in col 0 (rows 0,1,2); O plays col 1,2,3 harmlessly in
+    # between. X to move: playing col 0 again completes a vertical four.
+    moves = "010203"
+    board = Board.from_moves(moves)
+    assert board.current_player == 1
+    assert board.is_winning_move(0)
+
+    resp = client.post("/api/state", json={"moves": moves})
+    assert resp.status_code == 200
+    threats = resp.json()["threats"]
+    assert 0 in threats["mover"]
+
+
+def test_state_threats_waiting_detects_opponent_immediate_win(client):
+    # O gets three in a row at row 0 (cols 0,1,2), open at col 3; X played
+    # col 4 (twice) and col 5 in between, never blocking. X to move: X has
+    # no immediate win, but O would win immediately at col 3 if given the
+    # turn -- exactly the "waiting" (not-to-move) threat set.
+    moves = "404152"
+    board = Board.from_moves(moves)
+    assert board.current_player == 1
+    assert board.is_winning_move_for_opponent(3)
+
+    resp = client.post("/api/state", json={"moves": moves})
+    assert resp.status_code == 200
+    threats = resp.json()["threats"]
+    assert 3 in threats["waiting"]
+
+
+def test_state_threats_empty_on_terminal_board(client):
+    moves = "0102030"  # already a finished game (p1 wins), per the test below
+    resp = client.post("/api/state", json={"moves": moves})
+    assert resp.status_code == 200
+    assert resp.json()["threats"] == {"mover": [], "waiting": []}
+
+
 def test_state_detects_win_and_correct_winning_cells(client):
     # Four in a column: col 0 played by the same player on moves 0,2,4,6.
     moves = "0102030"  # X: 0,0,0,0 (col 0 four times) with O playing 1,2,3 between

@@ -143,6 +143,8 @@ export class BoardView {
       clearcoatRoughness: 0.25,
     });
 
+    this._buildGhost();
+
     this.piecesGroup = new THREE.Group();
     this.group.add(this.piecesGroup);
 
@@ -154,6 +156,8 @@ export class BoardView {
     this._winSweepT = 0;
     this._pileConfig = null;
     this.piles = {};
+    this._ghostCol = null;
+    this._ghostClock = 0;
   }
 
   _buildPanels() {
@@ -175,7 +179,7 @@ export class BoardView {
 
   /** A solid, unholed, dark translucent pane just behind the back panel.
    * The holes stay genuinely open (you still see depth/motion through
-   * them), but whatever is visible beyond -- Deniz's sweater, the room --
+   * them), but whatever is visible beyond -- Berk's sweater, the room --
    * is muted and darkened by this veil instead of reading at full
    * brightness/saturation, so an empty hole never gets mistaken for a
    * piece. */
@@ -229,6 +233,44 @@ export class BoardView {
     this.group.add(this.hoverPlane);
   }
 
+  /** The classic "ghost piece": a translucent red disc that hovers just
+   * above the board's top edge, in the hovered column, in place of a
+   * player hand/arm. Reuses the real piece geometry so it reads as "the
+   * same piece, not-yet-committed" rather than a generic marker. */
+  _buildGhost() {
+    const material = new THREE.MeshPhysicalMaterial({
+      color: 0xd62828,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      roughness: 0.25,
+      clearcoat: 0.5,
+      emissive: 0xd62828,
+      emissiveIntensity: 0.15,
+    });
+    this.ghostMesh = new THREE.Mesh(this.pieceGeometry, material);
+    this.ghostMesh.position.z = PANEL_GAP / 2 + PANEL_THICK + 0.012;
+    this.ghostMesh.visible = false;
+    this.ghostMesh.renderOrder = 1;
+    this.group.add(this.ghostMesh);
+  }
+
+  /** col: hovered/chosen column (0..COLS-1) or null to hide. Never behind
+   * the board plane, always just above its top edge -- see _updateGhost. */
+  setGhostColumn(col) {
+    this._ghostCol = col;
+    this.ghostMesh.visible = col !== null;
+    if (col !== null) this.ghostMesh.position.x = colX(col);
+  }
+
+  _updateGhost(dt) {
+    if (this._ghostCol === null) return;
+    this._ghostClock += dt;
+    const bob = Math.sin(this._ghostClock * 2.2) * 0.006;
+    this.ghostMesh.position.y = BOARD_HALF_H + 0.028 + bob;
+    this.ghostMesh.rotation.y += dt * 0.6;
+  }
+
   // -- public API -------------------------------------------------------
 
   /** Column index (0..COLS-1) under a local-space x coordinate from a
@@ -248,7 +290,7 @@ export class BoardView {
   }
 
   /** Decorative stacks of flat-lying pieces each player draws from --
-   * "human" (red, near the player's hand) and "ai" (yellow, near Deniz).
+   * "human" (red, near the player's ghost-piece side) and "ai" (yellow, near Berk).
    * `positions` is {human: {x,y,z}, ai: {x,y,z}} (world). Call once after
    * construction; reset() replenishes both back to `count` automatically. */
   setupPiles(positions, count = 21) {
@@ -367,12 +409,14 @@ export class BoardView {
     this.glowing = [];
     this._clearWinSweep();
     this.setHighlight(null);
+    this.setGhostColumn(null);
     this._replenishPiles();
   }
 
   update(dt) {
     this._updateFalling(dt);
     this._updateGlow(dt);
+    this._updateGhost(dt);
   }
 
   _updateFalling(dt) {

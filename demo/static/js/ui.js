@@ -1,5 +1,6 @@
-// DOM-only concerns: the start menu, the in-game HUD, and the end-of-game
-// banner. No game rules and no three.js here.
+// DOM-only concerns: the start menu, the in-game HUD, the end-of-game
+// banner, the about panel, and the demo-mode controls. No game rules and no
+// three.js here.
 
 const menuScreen = document.getElementById("menu-screen");
 const agentCardsEl = document.getElementById("agent-cards");
@@ -17,6 +18,24 @@ const menuBtn = document.getElementById("menu-btn");
 const endBanner = document.getElementById("end-banner");
 const endMessageEl = document.getElementById("end-message");
 const retryBtn = document.getElementById("retry-btn");
+
+const hologramToggle = document.getElementById("toggle-hologram");
+const solverHintToggle = document.getElementById("toggle-solver-hint");
+const solverHintRow = document.getElementById("solver-hint-row");
+
+const demoRedSelect = document.getElementById("demo-red-agent");
+const demoYellowSelect = document.getElementById("demo-yellow-agent");
+const startDemoBtn = document.getElementById("start-demo-btn");
+const demoBadge = document.getElementById("demo-badge");
+
+const winProbEl = document.getElementById("win-prob");
+const winProbPctEl = document.getElementById("win-prob-pct");
+const winProbFillEl = document.getElementById("win-prob-fill");
+
+const aboutScreen = document.getElementById("about-screen");
+const aboutBtn = document.getElementById("about-btn");
+const aboutCloseBtn = document.getElementById("about-close-btn");
+const aboutAgentListEl = document.getElementById("about-agent-list");
 
 let selectedAgentId = null;
 
@@ -73,13 +92,31 @@ export function showMenu() {
   menuScreen.classList.remove("hidden");
   hud.classList.add("hidden");
   endBanner.classList.add("hidden");
+  winProbEl.classList.add("hidden");
+  demoBadge.classList.add("hidden");
+}
+
+export function setScoreLabels(meLabel, aiLabel) {
+  document.getElementById("score-me-label").textContent = meLabel;
+  document.getElementById("score-ai-label").textContent = aiLabel;
 }
 
 export function showGame(opponentNameTr) {
   menuScreen.classList.add("hidden");
   hud.classList.remove("hidden");
   endBanner.classList.add("hidden");
-  opponentNameEl.textContent = `Rakip: Deniz (${opponentNameTr})`;
+  demoBadge.classList.add("hidden");
+  setScoreLabels("Sen", "Berk");
+  opponentNameEl.textContent = `Rakip: Berk (${opponentNameTr})`;
+}
+
+export function showDemoGame(redNameTr, yellowNameTr) {
+  menuScreen.classList.add("hidden");
+  hud.classList.remove("hidden");
+  endBanner.classList.add("hidden");
+  demoBadge.classList.remove("hidden");
+  setScoreLabels("Kırmızı", "Sarı (Berk)");
+  opponentNameEl.textContent = `Demo: ${redNameTr} vs ${yellowNameTr}`;
 }
 
 export function setStatus(text) {
@@ -99,4 +136,104 @@ export function showEndBanner(message) {
 
 export function hideEndBanner() {
   endBanner.classList.add("hidden");
+}
+
+// -- toggles (hologram / solver hint) ------------------------------------
+
+export function getHologramToggle() {
+  return hologramToggle.checked;
+}
+
+export function getSolverHintToggle() {
+  return solverHintToggle.checked;
+}
+
+export function hideSolverHintOption() {
+  solverHintRow.classList.add("hidden");
+  solverHintToggle.checked = false;
+}
+
+// -- win-probability indicator --------------------------------------------
+
+/** value: Berk's own evaluation in [-1, 1] from the latest analysis(), or
+ * null to hide the indicator entirely (agents with no analysis). */
+export function updateWinProb(value) {
+  if (value === null || value === undefined) {
+    winProbEl.classList.add("hidden");
+    return;
+  }
+  winProbEl.classList.remove("hidden");
+  const pct = Math.round(((value + 1) / 2) * 100);
+  winProbPctEl.textContent = `%${pct}`;
+  winProbFillEl.style.width = `${pct}%`;
+}
+
+// -- demo mode --------------------------------------------------------
+
+export function renderDemoAgentOptions(agents) {
+  for (const select of [demoRedSelect, demoYellowSelect]) {
+    select.innerHTML = "";
+    for (const agent of agents) {
+      const opt = document.createElement("option");
+      opt.value = agent.id;
+      opt.textContent = agent.name_tr;
+      select.appendChild(opt);
+    }
+  }
+  // Sensible defaults: a weaker agent for red, the strongest for yellow/Berk.
+  demoRedSelect.value = agents[0]?.id ?? "";
+  demoYellowSelect.value = agents[agents.length - 1]?.id ?? "";
+}
+
+export function getDemoRedAgentId() {
+  return demoRedSelect.value;
+}
+
+export function getDemoYellowAgentId() {
+  return demoYellowSelect.value;
+}
+
+export function getDemoSpeed() {
+  return document.querySelector('input[name="demo-speed"]:checked').value;
+}
+
+export function onStartDemo(callback) {
+  startDemoBtn.addEventListener("click", callback);
+}
+
+export function showDemoBadge() {
+  demoBadge.classList.remove("hidden");
+}
+
+export function hideDemoBadge() {
+  demoBadge.classList.add("hidden");
+}
+
+// -- about panel --------------------------------------------------------
+
+export function renderAboutAgentList(agents) {
+  aboutAgentListEl.innerHTML = "";
+  for (const agent of agents) {
+    const li = document.createElement("li");
+    li.innerHTML = `<strong>${agent.name_tr}:</strong> ${agent.description_tr}`;
+    aboutAgentListEl.appendChild(li);
+  }
+}
+
+export function onAboutOpen(callback) {
+  aboutBtn.addEventListener("click", callback);
+}
+
+export function showAbout() {
+  menuScreen.classList.add("hidden");
+  aboutScreen.classList.remove("hidden");
+}
+
+export function hideAbout() {
+  aboutScreen.classList.add("hidden");
+  menuScreen.classList.remove("hidden");
+}
+
+export function onAboutClose(callback) {
+  aboutCloseBtn.addEventListener("click", callback);
 }
