@@ -6,3 +6,4 @@ runs/
 *.exe
 *.o
 third_party/bin/
+demo/logs/

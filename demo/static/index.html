@@ -63,6 +63,8 @@
         <label><input type="radio" name="demo-speed" value="fast" /> Hızlı</label>
       </div>
       <button id="start-demo-btn" class="secondary-btn">Demoyu başlat</button>
+
+      <button id="copy-last-game-btn" class="link-btn copy-last-game-btn" disabled>Son oyunun hamlelerini kopyala</button>
     </div>
   </div>
 
@@ -85,6 +87,11 @@
       </p>
       <h2>Ajan türleri</h2>
       <ul id="about-agent-list" class="about-agent-list"></ul>
+      <p class="about-note">
+        Hologram çubukları: AlphaZero ajanlarında her sütunun gerçek MCTS ziyaret payını (arama
+        bütçesinin o sütuna ne kadarının ayrıldığını) gösterir; TD/minimax ajanlarında ise o
+        sütunun kendi değerlendirme fonksiyonuna göre tahmini kazanma şansını (%50 = eşit) gösterir.
+      </p>
       <button id="about-close-btn" class="primary-btn">Kapat</button>
     </div>
   </div>
@@ -105,9 +112,15 @@
        flex sütununda, sabit piksel ofsetleri yerine doğal akışla) -->
   <div id="top-center-stack">
     <div id="demo-badge" class="demo-badge hidden">DEMO MODU -- durdurmak için bir tuşa basın</div>
+    <div id="demo-speed-hud" class="radio-row demo-speed-hud hidden">
+      <label><input type="radio" name="demo-speed" value="slow" /> Yavaş</label>
+      <label><input type="radio" name="demo-speed" value="normal" /> Normal</label>
+      <label><input type="radio" name="demo-speed" value="fast" /> Hızlı</label>
+    </div>
     <div id="win-prob" class="win-prob hidden">
-      <span class="win-prob-label">Berk'in kazanma tahmini: <span id="win-prob-pct">—</span></span>
+      <span class="win-prob-label"><span id="win-prob-label-text">Berk'in kazanma tahmini</span>: <span id="win-prob-pct">—</span></span>
       <div class="win-prob-bar"><div class="win-prob-fill" id="win-prob-fill"></div></div>
+      <span class="win-prob-secondary hidden" id="win-prob-secondary">Sezgi: —</span>
     </div>
   </div>
 

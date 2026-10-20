@@ -158,6 +158,14 @@ export class BoardView {
     this.piles = {};
     this._ghostCol = null;
     this._ghostClock = 0;
+    this._speedMultiplier = 1;
+  }
+
+  /** M8.5 demo speed profiles: >1 makes the drop/bounce physics run
+   * proportionally faster (time itself is scaled, not just gravity, so
+   * bounces stay physically consistent at any multiplier). */
+  setSpeedMultiplier(multiplier) {
+    this._speedMultiplier = multiplier;
   }
 
   _buildPanels() {
@@ -236,23 +244,42 @@ export class BoardView {
   /** The classic "ghost piece": a translucent red disc that hovers just
    * above the board's top edge, in the hovered column, in place of a
    * player hand/arm. Reuses the real piece geometry so it reads as "the
-   * same piece, not-yet-committed" rather than a generic marker. */
+   * same piece, not-yet-committed" rather than a generic marker.
+   *
+   * M8.5 fix: at the edge columns the disc sits right in front of Berk's
+   * shoulder/collar (skin-toned), and the old 0.4 opacity blended with it
+   * into a washed-out pink that no longer read as "red". Raised opacity +
+   * a thin light rim (a slightly larger ring just behind the disc) keeps
+   * it identifiable as a red piece against any background. */
   _buildGhost() {
     const material = new THREE.MeshPhysicalMaterial({
       color: 0xd62828,
       transparent: true,
-      opacity: 0.4,
+      opacity: 0.58,
       depthWrite: false,
       roughness: 0.25,
       clearcoat: 0.5,
       emissive: 0xd62828,
-      emissiveIntensity: 0.15,
+      emissiveIntensity: 0.25,
     });
     this.ghostMesh = new THREE.Mesh(this.pieceGeometry, material);
     this.ghostMesh.position.z = PANEL_GAP / 2 + PANEL_THICK + 0.012;
     this.ghostMesh.visible = false;
     this.ghostMesh.renderOrder = 1;
     this.group.add(this.ghostMesh);
+
+    const rimMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffe9d6,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const rimGeo = new THREE.RingGeometry(PIECE_R * 0.97, PIECE_R * 1.18, 28);
+    this.ghostRim = new THREE.Mesh(rimGeo, rimMaterial);
+    this.ghostRim.visible = false;
+    this.ghostRim.renderOrder = 1;
+    this.group.add(this.ghostRim);
   }
 
   /** col: hovered/chosen column (0..COLS-1) or null to hide. Never behind
@@ -260,7 +287,11 @@ export class BoardView {
   setGhostColumn(col) {
     this._ghostCol = col;
     this.ghostMesh.visible = col !== null;
-    if (col !== null) this.ghostMesh.position.x = colX(col);
+    this.ghostRim.visible = col !== null;
+    if (col !== null) {
+      this.ghostMesh.position.x = colX(col);
+      this.ghostRim.position.x = colX(col);
+    }
   }
 
   _updateGhost(dt) {
@@ -269,6 +300,8 @@ export class BoardView {
     const bob = Math.sin(this._ghostClock * 2.2) * 0.006;
     this.ghostMesh.position.y = BOARD_HALF_H + 0.028 + bob;
     this.ghostMesh.rotation.y += dt * 0.6;
+    this.ghostRim.position.y = this.ghostMesh.position.y;
+    this.ghostRim.position.z = this.ghostMesh.position.z - 0.003;
   }
 
   // -- public API -------------------------------------------------------
@@ -421,10 +454,11 @@ export class BoardView {
 
   _updateFalling(dt) {
     if (this.falling.length === 0) return;
+    const sdt = dt * this._speedMultiplier;
     const remaining = [];
     for (const p of this.falling) {
-      p.vy += GRAVITY * dt;
-      p.mesh.position.y += p.vy * dt;
+      p.vy += GRAVITY * sdt;
+      p.mesh.position.y += p.vy * sdt;
       if (p.mesh.position.y <= p.targetY) {
         p.mesh.position.y = p.targetY;
         const impactSpeed = Math.abs(p.vy);

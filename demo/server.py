@@ -5,9 +5,11 @@ full move history it is given -- the server itself holds no game state.
 
 from __future__ import annotations
 
+import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -39,6 +41,21 @@ class AgentMoveRequest(BaseModel):
 
 class SolverRequest(BaseModel):
     moves: str = ""
+
+
+class MoveLogEntry(BaseModel):
+    ply: int
+    agent: Optional[str] = None
+    move: int
+    analysis: Optional[dict[str, Any]] = None
+
+
+class GameLogRequest(BaseModel):
+    moves: str
+    agents: dict[str, Any]
+    result: str
+    timestamp: Optional[str] = None
+    per_move: list[MoveLogEntry] = []
 
 
 def _parse_moves(moves: str) -> Board:
@@ -155,6 +172,24 @@ def api_solver(req: SolverRequest):
     scores = solver.analyze(board)
     best = solver.best_moves(board)
     return {"scores": [scores[col] for col in range(WIDTH)], "best": best}
+
+
+LOGS_DIR = Path(__file__).resolve().parent / "logs"
+
+
+@app.post("/api/log_game")
+def api_log_game(req: GameLogRequest):
+    """Appends one finished game as a JSON line to demo/logs/games.jsonl
+    (M8.5 "Oyun kaydı"). The frontend accumulates `per_move` itself as the
+    game is played (it already sees every /api/agent_move response) and
+    POSTs the whole record once, at game end."""
+    record = req.model_dump()
+    if not record.get("timestamp"):
+        record["timestamp"] = datetime.now(timezone.utc).isoformat()
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    with (LOGS_DIR / "games.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return {"ok": True}
 
 
 app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")

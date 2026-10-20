@@ -1,7 +1,9 @@
 // Game loop and state machine: menu -> play -> end banner -> menu/replay,
-// plus the M8.4 "demo mode" (AI vs AI, auto-looping). Talks to the backend
-// for all rules (legal moves, win detection, AI moves, threats); this file
-// only drives the 3D view and the DOM.
+// plus the M8.4 "demo mode" (AI vs AI, auto-looping) and the M8.5 speed
+// profiles that make demo mode's "Hızlı" setting actually overlap network/
+// search latency with the drop animation. Talks to the backend for all
+// rules (legal moves, win detection, AI moves, threats); this file only
+// drives the 3D view and the DOM.
 
 import * as THREE from "three";
 import { createScene, TABLE_TOP_Y, BOARD_CENTER_Y } from "./scene.js";
@@ -9,13 +11,31 @@ import { BoardView, COLS, ROWS, BOARD_HALF_H, BOARD_HALF_W, colX, rowY, HOLE_RAD
 import { CHAIR_Z, TABLE_CENTER_Z, TABLE_DEPTH } from "./room.js";
 import { Character } from "./character.js";
 import { Hologram } from "./hologram.js";
-import { getAgents, getState, getAgentMove, getSolverHint } from "./api.js";
+import { computeWinPct, lockResultPct } from "./winprob.js";
+import { getAgents, getState, getAgentMove, getSolverHint, logGame } from "./api.js";
 import * as ui from "./ui.js";
 
 const AI_THINK_MIN_MS = 700;
-const DEMO_THINK_MS = { slow: 1400, normal: 700, fast: 250 };
-const THREAT_REACTION_MS = 900;
+// M8.5: character.js's react() now holds "block"/"worried"/"threat" on
+// screen for a full 1.5s (was 1.1s, and these waits were 900ms -- the pose
+// was getting cut short by the next startThinking() call before the player
+// could really see it). Slightly above 1.5s for a small visible buffer.
+const THREAT_REACTION_MS = 1600;
 const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
+
+// M8.5: single source of truth for demo mode's speed settings (previously
+// only `minThinkMs` existed, and for any agent slower than the "fast"
+// threshold -- which is every real agent, see the session's speed
+// measurements -- "fast" and "normal" were indistinguishable, since the
+// agent's own compute time already exceeded both). `animMultiplier` scales
+// the drop physics / Berk's arm / hologram grow animations; `overlapNext`
+// is fast mode's real win: the NEXT move's compute is kicked off while the
+// CURRENT piece is still animating, instead of strictly after it.
+const SPEED_PROFILES = {
+  slow: { minThinkMs: 1500, interMoveWaitMs: 1500, ghostAimMs: 400, reactionMs: THREAT_REACTION_MS, animMultiplier: 1 },
+  normal: { minThinkMs: 700, interMoveWaitMs: 600, ghostAimMs: 200, reactionMs: THREAT_REACTION_MS, animMultiplier: 1 },
+  fast: { minThinkMs: 0, interMoveWaitMs: 100, ghostAimMs: 0, reactionMs: 150, animMultiplier: 2 },
+};
 
 const canvas = document.getElementById("scene-canvas");
 const { scene, camera, composer, updateCamera, room } = createScene(canvas);
@@ -87,11 +107,28 @@ const game = {
   demoTimer: null,
   lastThreats: { mover: [], waiting: [] },
   solverAvailable: false,
+  gameLog: null,
 };
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+function speedProfile() {
+  return SPEED_PROFILES[game.demoSpeed];
+}
+
+/** M8.5: applies a speed setting to every animated system immediately (so
+ * changing speed mid-demo takes effect on the very next turn, per the
+ * design brief), and remembers it for the turn-timing math. */
+function applySpeedProfile(speed) {
+  game.demoSpeed = speed;
+  const profile = SPEED_PROFILES[speed];
+  boardView.setSpeedMultiplier(profile.animMultiplier);
+  character.setSpeedMultiplier(profile.animMultiplier);
+  hologram.setSpeedMultiplier(profile.animMultiplier);
+}
+applySpeedProfile("normal");
 
 // -- menu wiring -------------------------------------------------------
 
@@ -113,6 +150,7 @@ async function init() {
   ui.onStartGame(() => startNewGame());
   ui.onNewGame(() => startNewGame());
   ui.onStartDemo(() => startDemoGame());
+  ui.onDemoSpeedChange((speed) => applySpeedProfile(speed));
   ui.onBackToMenu(() => {
     stopDemo();
     game.phase = "menu";
@@ -120,6 +158,7 @@ async function init() {
   });
   ui.onAboutOpen(() => ui.showAbout());
   ui.onAboutClose(() => ui.hideAbout());
+  ui.wireCopyLastGameButton();
 
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("click", onClick);
@@ -145,6 +184,13 @@ function commonResetState() {
 function startNewGame() {
   clearTimeout(game.demoTimer);
   game.mode = "normal";
+  // Normal (human vs Berk) play always runs at 1x -- the demo-speed radios
+  // are only ever reachable before starting a game (menu) or during an
+  // active demo (in-HUD copy), but reset here too so leftover demo
+  // settings from a previous session can never leak into a normal game.
+  boardView.setSpeedMultiplier(1);
+  character.setSpeedMultiplier(1);
+  hologram.setSpeedMultiplier(1);
   const agentId = ui.getSelectedAgentId();
   const starter = ui.getStarterChoice();
 
@@ -158,6 +204,10 @@ function startNewGame() {
   game.humanPlayer = humanStarts ? 1 : 2;
   game.aiPlayer = humanStarts ? 2 : 1;
   commonResetState();
+  game.gameLog = {
+    agents: { p1: humanStarts ? "human" : agentId, p2: humanStarts ? agentId : "human" },
+    per_move: [],
+  };
   ui.showGame(game.agentName);
   ui.updateScore(game.score);
 
@@ -181,14 +231,24 @@ function beginDemoRound() {
   game.aiPlayer = 2; // yellow / Berk side
   game.demoRedAgentId = ui.getDemoRedAgentId();
   game.demoYellowAgentId = ui.getDemoYellowAgentId();
-  game.demoSpeed = ui.getDemoSpeed();
+  applySpeedProfile(ui.getDemoSpeed());
   commonResetState();
+  // runDemoLoop()'s stop-signal checks look for game.phase === "menu" (set
+  // by stopDemo()/onBackToMenu); without this, a demo started straight from
+  // the menu screen would inherit the initial "menu" phase and the very
+  // first guard check would silently abort the loop before it played a
+  // single move.
+  game.phase = "ai_turn";
+  game.gameLog = {
+    agents: { p1: game.demoRedAgentId, p2: game.demoYellowAgentId },
+    per_move: [],
+  };
 
   const redName = game.agentsById[game.demoRedAgentId]?.name_tr ?? game.demoRedAgentId;
   const yellowName = game.agentsById[game.demoYellowAgentId]?.name_tr ?? game.demoYellowAgentId;
   ui.showDemoGame(redName, yellowName);
   ui.updateScore(game.demoScore);
-  runAgentTurn(1);
+  runDemoLoop(1);
 }
 
 function stopDemo() {
@@ -202,9 +262,37 @@ function stopDemo() {
   ui.hideDemoBadge();
 }
 
-// -- turn handling -------------------------------------------------------
+// -- shared helpers --------------------------------------------------------
 
-async function playColumn(col, player) {
+function winProbLabel() {
+  if (game.mode === "demo") {
+    const name = game.agentsById[game.demoYellowAgentId]?.name_tr ?? game.demoYellowAgentId;
+    return `Sarı (${name}) kazanma tahmini`;
+  }
+  return "Berk'in kazanma tahmini";
+}
+
+/** Appends one ply to the in-progress game log (M8.5 "Oyun kaydı"). agentId
+ * is null for a real human move (normal mode's player side). */
+function logMove(col, agentId, analysis) {
+  if (!game.gameLog) return;
+  game.gameLog.per_move.push({ ply: game.gameLog.per_move.length + 1, agent: agentId, move: col, analysis: analysis ?? null });
+}
+
+/** Finalizes and POSTs the game log, then enables the menu's copy button
+ * with the plain move string -- fire-and-forget, a logging hiccup should
+ * never interrupt the game itself. */
+function finalizeGameLog(resultStr) {
+  if (!game.gameLog) return;
+  const record = { moves: game.moves, agents: game.gameLog.agents, result: resultStr, per_move: game.gameLog.per_move };
+  logGame(record).catch(() => {});
+  ui.setLastGameMoves(game.moves);
+  game.gameLog = null;
+}
+
+// -- turn handling (normal mode: human vs Berk) -----------------------------
+
+async function playColumn(col, player, analysis) {
   if (game.phase === "animating" || game.phase === "over" || game.phase === "menu") return;
   const row = game.colHeights[col];
   if (row >= 6) return;
@@ -214,6 +302,7 @@ async function playColumn(col, player) {
   hologram.clearHint();
   const role = player === game.humanPlayer ? "human" : "ai";
   boardView.piles[role]?.take();
+  logMove(col, role === "human" ? null : game.agentId, analysis);
 
   if (role === "human") {
     boardView.setGhostColumn(null);
@@ -235,12 +324,10 @@ async function playColumn(col, player) {
     return;
   }
 
-  await reactToThreats(player, prevThreats, state.threats);
-  if (game.phase === "menu") return; // stopped (e.g. demo) while reacting
+  await reactToThreats(player, prevThreats, state.threats, THREAT_REACTION_MS);
+  if (game.phase === "menu") return; // stopped while reacting
 
-  if (game.mode === "demo") {
-    runAgentTurn(state.next_player);
-  } else if (state.next_player === game.humanPlayer) {
+  if (state.next_player === game.humanPlayer) {
     game.phase = "human_turn";
     ui.setStatus("");
     hologram.setDim(true);
@@ -257,7 +344,7 @@ async function playColumn(col, player) {
  * created a new threat of their own. `prevThreats`/`newThreats` are
  * {mover, waiting} from /api/state, computed relative to whoever was to
  * move at that position (see demo/server.py's `_threats`). */
-async function reactToThreats(moverPlayer, prevThreats, newThreats) {
+async function reactToThreats(moverPlayer, prevThreats, newThreats, reactionMs) {
   const moverBefore = new Set(prevThreats.mover);
   const moverAfter = new Set(newThreats.waiting);
 
@@ -265,7 +352,7 @@ async function reactToThreats(moverPlayer, prevThreats, newThreats) {
     const gained = [...moverAfter].some((c) => !moverBefore.has(c));
     if (gained) {
       character.react("threat");
-      await sleep(THREAT_REACTION_MS);
+      await sleep(reactionMs);
     }
     return;
   }
@@ -275,13 +362,13 @@ async function reactToThreats(moverPlayer, prevThreats, newThreats) {
   const blocked = [...otherBefore].some((c) => !otherAfter.has(c));
   if (blocked) {
     character.react("block");
-    await sleep(THREAT_REACTION_MS);
+    await sleep(reactionMs);
     return;
   }
   const gained = [...moverAfter].some((c) => !moverBefore.has(c));
   if (gained) {
     character.react("worried");
-    await sleep(THREAT_REACTION_MS);
+    await sleep(reactionMs);
   }
 }
 
@@ -301,50 +388,40 @@ function topCandidateColumns(analysis, finalMove) {
   return top;
 }
 
-/** Runs one agent's turn (normal-mode Berk, or either side in demo mode)
- * end-to-end: thinking pose/status (Berk only), the hologram/win-probability
- * update, the minimum think-time pause, the drop animation (Berk's arm, or
- * a brief ghost-piece "aim" for the other side), then hands off to
- * playColumn(). */
-async function runAgentTurn(player) {
-  const isBerk = player === game.aiPlayer;
-  const agentId = game.mode === "demo" ? (player === 1 ? game.demoRedAgentId : game.demoYellowAgentId) : game.agentId;
-  const minThinkMs = game.mode === "demo" ? DEMO_THINK_MS[game.demoSpeed] : AI_THINK_MIN_MS;
-
-  game.phase = "ai_turn";
-  if (isBerk) {
-    ui.setStatus("Berk düşünüyor...");
-    character.startThinking(game.legalCols);
-  }
-  if (ui.getHologramToggle()) hologram.resetForThinking();
-
-  const t0 = performance.now();
-  const resp = await getAgentMove(game.moves, agentId);
-  if (game.phase === "menu") return; // stopped mid-think
-  const elapsed = performance.now() - t0;
-
+function applyAnalysisUi(resp) {
   if (ui.getHologramToggle()) {
     hologram.showThinking(Hologram.heightsFromAnalysis(resp.analysis), resp.move);
   } else {
     hologram.hide();
   }
-  if (isBerk) {
-    const value = resp.analysis && resp.analysis.value !== null && resp.analysis.value !== undefined ? resp.analysis.value : null;
-    ui.updateWinProb(value);
-    character.setCandidateColumns(topCandidateColumns(resp.analysis, resp.move));
-  }
+}
 
-  const remaining = minThinkMs - elapsed;
+/** Normal-mode-only (Berk vs a human): thinking pose/status, hologram, the
+ * minimum think-time pause, the arm-reach animation, then hands off to
+ * playColumn(). Demo mode uses the overlapping runDemoLoop() below instead
+ * (see its own comment for why). */
+async function runAgentTurn(player) {
+  game.phase = "ai_turn";
+  ui.setStatus("Berk düşünüyor...");
+  character.startThinking(game.legalCols);
+  if (ui.getHologramToggle()) hologram.resetForThinking();
+
+  const t0 = performance.now();
+  const resp = await getAgentMove(game.moves, game.agentId);
+  if (game.phase === "menu") return;
+  const elapsed = performance.now() - t0;
+
+  applyAnalysisUi(resp);
+  const pct = computeWinPct(resp.analysis, resp.move);
+  ui.updateWinProb(pct && { label: winProbLabel(), ...pct });
+  character.setCandidateColumns(topCandidateColumns(resp.analysis, resp.move));
+
+  const remaining = AI_THINK_MIN_MS - elapsed;
   if (remaining > 0) await sleep(remaining);
-  if (game.phase === "menu") return; // stopped while waiting
+  if (game.phase === "menu") return;
   ui.setStatus("");
 
-  if (!isBerk) {
-    boardView.setGhostColumn(resp.move);
-    if (game.mode === "demo") await sleep(Math.min(300, minThinkMs));
-  }
-  if (game.phase === "menu") return;
-  await playColumn(resp.move, player);
+  await playColumn(resp.move, player, resp.analysis);
 }
 
 async function maybeFetchSolverHint() {
@@ -355,6 +432,129 @@ async function maybeFetchSolverHint() {
     if (game.phase === "human_turn") hologram.showHint(data.best);
   } catch (err) {
     // Transient solver hiccup -- not worth surfacing to the player.
+  }
+}
+
+// -- demo mode: AI vs AI, with M8.5's fast-mode compute/animation overlap --
+
+/** Just the network call + the UI reactions to its result (hologram,
+ * win-probability for the yellow/Berk side only, status). No board
+ * mutation, no animation -- this is the piece that fast mode kicks off
+ * EARLY (while the previous move is still animating), so it needs to be
+ * side-effect-free on game state.
+ *
+ * Returns null (instead of throwing) if the request fails -- in
+ * particular, the speculative "next player" request kicked off by the
+ * overlap optimization below targets `game.moves` as it stood when it was
+ * fired; if THIS move turns out to end the game, that request's board is
+ * already terminal and the backend 400s it. That rejection would otherwise
+ * be unhandled (the loop returns from endGame() before ever awaiting it
+ * again) -- caught here so it can't surface as a console error. */
+async function computeDemoMove(player) {
+  const isBerk = player === game.aiPlayer;
+  const agentId = player === 1 ? game.demoRedAgentId : game.demoYellowAgentId;
+  if (isBerk) {
+    ui.setStatus("Berk düşünüyor...");
+    character.startThinking(game.legalCols);
+  }
+  if (ui.getHologramToggle()) hologram.resetForThinking();
+
+  const t0 = performance.now();
+  try {
+    const resp = await getAgentMove(game.moves, agentId);
+    const elapsed = performance.now() - t0;
+    return { player, isBerk, resp, elapsed };
+  } catch (err) {
+    return null;
+  }
+}
+
+/** reach/ghost + physics drop for one move. Does NOT touch game.moves/
+ * game.colHeights (the caller already updated those synchronously as soon
+ * as the move was known, specifically so the NEXT move's compute can be
+ * kicked off without waiting for this animation). */
+async function animateDemoDrop(col, row, role) {
+  if (role === "human") {
+    await sleep(speedProfile().ghostAimMs);
+    boardView.setGhostColumn(null);
+  } else {
+    await character.reachAndRelease(col);
+  }
+  await boardView.dropPiece(col, row, role);
+}
+
+/** M8.5: the demo-mode turn loop. Unlike runAgentTurn()/playColumn(), this
+ * kicks off the NEXT player's compute (network + search) as soon as the
+ * CURRENT move is known -- not after its animation finishes -- so in fast
+ * mode (where the minimum-think/inter-move pauses are near-zero) the
+ * dominant cost, agent compute time, overlaps with the drop animation
+ * instead of stacking serially after it. In slow/normal mode the explicit
+ * pauses below dominate anyway, so the overlap is harmless there (the
+ * early-started request just finishes well before it's needed). */
+async function runDemoLoop(firstPlayer) {
+  let player = firstPlayer;
+  let pending = computeDemoMove(player);
+
+  while (game.mode === "demo") {
+    const profile = speedProfile();
+    const result = await pending;
+    if (game.phase === "menu" || !result) return; // stopped, or a stale/terminal speculative request
+    const { isBerk, resp, elapsed } = result;
+
+    applyAnalysisUi(resp);
+    if (isBerk) {
+      const pct = computeWinPct(resp.analysis, resp.move);
+      ui.updateWinProb(pct && { label: winProbLabel(), ...pct });
+      character.setCandidateColumns(topCandidateColumns(resp.analysis, resp.move));
+    }
+
+    const remaining = profile.minThinkMs - elapsed;
+    if (remaining > 0) await sleep(remaining);
+    if (game.phase === "menu") return;
+    ui.setStatus("");
+
+    const col = resp.move;
+    const row = game.colHeights[col];
+    const role = player === game.humanPlayer ? "human" : "ai";
+    boardView.setHighlight(null);
+    hologram.clearHint();
+    boardView.piles[role]?.take();
+    logMove(col, player === 1 ? game.demoRedAgentId : game.demoYellowAgentId, resp.analysis);
+    if (role === "human") boardView.setGhostColumn(col); // brief "aim" before animateDemoDrop hides it
+
+    game.colHeights[col] += 1;
+    game.moves += String(col);
+    const nextPlayer = player === 1 ? 2 : 1;
+
+    // getState() is cheap (board logic, no agent compute) -- checked FIRST
+    // so the overlap optimization below never fires a speculative request
+    // for a player whose turn won't actually happen (the board this move
+    // just produced is already terminal). That request would 400 ("game
+    // already finished"), and even though computeDemoMove() catches the
+    // rejection, the browser still logs the failed fetch itself as a
+    // console error -- not worth it for the one move per game it'd save.
+    const state = await getState(game.moves);
+    game.legalCols = state.legal;
+    const prevThreats = game.lastThreats;
+    game.lastThreats = state.threats;
+
+    if (state.result !== null) {
+      await animateDemoDrop(col, row, role);
+      endGame(state);
+      return;
+    }
+
+    // The core M8.5 optimization: this call needs only `game.moves`
+    // (already updated above), not the animation below to have finished.
+    pending = computeDemoMove(nextPlayer);
+    await animateDemoDrop(col, row, role);
+
+    await reactToThreats(player, prevThreats, state.threats, profile.reactionMs);
+    if (game.phase === "menu") return;
+
+    await sleep(profile.interMoveWaitMs);
+    if (game.phase === "menu") return;
+    player = nextPlayer;
   }
 }
 
@@ -395,6 +595,13 @@ function endGame(state) {
   }
   ui.showEndBanner(message);
   ui.updateScore(score);
+
+  // M8.5: lock the win-probability indicator to the real outcome, from the
+  // analyzed (Berk/yellow) side's own perspective.
+  const lockedPct = lockResultPct(state.result, game.aiPlayer === 1);
+  ui.updateWinProb({ label: winProbLabel(), primaryPct: lockedPct, secondaryPct: null });
+
+  finalizeGameLog(state.result);
 
   if (game.mode === "demo") {
     game.demoTimer = setTimeout(() => {

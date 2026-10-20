@@ -32,3 +32,7 @@ export async function getAgentMove(moves, agent) {
 export async function getSolverHint(moves) {
   return postJson("/api/solver", { moves });
 }
+
+export async function logGame(record) {
+  return postJson("/api/log_game", record);
+}

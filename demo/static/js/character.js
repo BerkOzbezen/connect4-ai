@@ -109,6 +109,15 @@ export class Character {
     this._reactTimer = new Timer(0);
     this._reactKind = null;
     this._reactBounce = 0;
+    this._speedMultiplier = 1;
+  }
+
+  /** M8.5 demo speed profiles: >1 shortens the reach/retract arm animation
+   * proportionally (fast mode's "düşme animasyonu 2 kat hızlı" extends
+   * naturally to Berk's own arm, or his turns would still dominate a
+   * fast-mode move's wall-clock time). */
+  setSpeedMultiplier(multiplier) {
+    this._speedMultiplier = multiplier;
   }
 
   // -- construction -----------------------------------------------------
@@ -309,6 +318,7 @@ export class Character {
     this.state = "thinking";
     this._setBrows(0.35, -0.006);
     this._setMouth("neutral");
+    this.mouths.neutral.rotation.z = 0; // clears a lingering "worried" tilt
     // A hand-to-chin pose would sit level with the torso, well below the
     // board's top edge, and be invisible from this near-head-on camera --
     // a slight head tilt reads as "thinking" without needing a pose nobody
@@ -405,7 +415,7 @@ export class Character {
     const elbowHint = new THREE.Vector3(0, 1, -1).normalize();
 
     return new Promise((resolve) => {
-      const reachDuration = 0.55;
+      const reachDuration = 0.55 / this._speedMultiplier;
       const t0 = performance.now();
       const step = () => {
         const t = clamp01((performance.now() - t0) / 1000 / reachDuration);
@@ -426,7 +436,7 @@ export class Character {
   }
 
   _retract(side) {
-    const retractDuration = 0.45;
+    const retractDuration = 0.45 / this._speedMultiplier;
     const t0 = performance.now();
     const target = this.arms[side].shoulder.clone().add(REST_ARM_OFFSET(side));
     const startLocal = this.arms[side].hand.position.clone();
@@ -451,16 +461,27 @@ export class Character {
   react(kind) {
     this.state = "reacting";
     this._reactKind = kind;
-    this._reactTimer.start(kind === "win" || kind === "lose" ? 2.2 : 1.1);
+    // M8.5: "block"/"worried" were hard to tell apart from this camera
+    // distance -- at least 1.5s on screen (was 1.1s) and roughly 2x the
+    // brow rotation/lift (see the rotZ/yOff table below) so they actually
+    // read instead of blending into "thinking".
+    this._reactTimer.start(kind === "win" || kind === "lose" ? 2.2 : 1.5);
     if (kind === "win") this._setMouth("bigSmile");
     else if (kind === "lose") this._setMouth("sad");
     else if (kind === "draw") this._setMouth("neutral");
     else if (kind === "block") this._setMouth("o");
     else if (kind === "threat") this._setMouth("smile");
     else if (kind === "worried") this._setMouth("neutral");
-    const rotZ = kind === "lose" ? -0.25 : kind === "block" ? 0.2 : kind === "worried" ? -0.15 : 0;
-    const yOff = kind === "block" ? 0.01 : kind === "worried" ? 0.016 : 0;
+    const rotZ = kind === "lose" ? -0.25 : kind === "block" ? 0.4 : kind === "worried" ? -0.3 : 0;
+    const yOff = kind === "block" ? 0.02 : kind === "worried" ? 0.032 : 0;
     this._setBrows(rotZ, yOff);
+    // A slight downward mouth tilt reads as "uneasy" without going all the
+    // way to the full "sad" shape (already reserved for "lose"). Always
+    // targets the neutral mesh specifically (not "whichever mouth is
+    // current"), since that's the only shape "worried" ever uses -- and is
+    // reset on every OTHER kind so it can never linger into a later idle/
+    // thinking/other-reaction neutral mouth.
+    this.mouths.neutral.rotation.z = kind === "worried" ? 0.18 : 0;
     this._reactBounce = 0;
   }
 
@@ -478,6 +499,7 @@ export class Character {
   setIdle() {
     this.state = "idle";
     this._setMouth("neutral");
+    this.mouths.neutral.rotation.z = 0; // clears a lingering "worried" tilt
     this._setBrows(0, 0);
     this.group.position.y = this.group.userData.baseY ?? this.group.position.y;
     this.headGroup.rotation.z = 0;

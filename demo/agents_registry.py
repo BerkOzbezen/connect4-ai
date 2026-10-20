@@ -216,25 +216,42 @@ def _normalize_scores(scores: dict[int, float]) -> dict[int, float]:
 
 def select_move_with_analysis(agent_id: str, board: Board) -> tuple[int, float, dict]:
     """Run ``agent_id`` on ``board``; return (move, think_ms, analysis) where
-    analysis matches the shape documented in demo/DESIGN.md's API section."""
-    agent = get_agent(agent_id)
+    analysis matches the shape documented in demo/DESIGN.md's API section.
 
+    M8.5 perf fix: the original version called ``agent.select_move(board)``
+    (one full search) and then a *second*, fully independent search for the
+    analysis (``agent.analyze()``/``agent.move_scores()``) -- measured via
+    the demo speed investigation, this doubled every agent's think_ms for no
+    benefit (both searches are deterministic from the same board, so the
+    second one just redoes identical work). Each branch below now runs the
+    search exactly once and derives the selected move from that single
+    result instead.
+    """
+    agent = get_agent(agent_id)
     t0 = time.perf_counter()
-    move = agent.select_move(board)
-    think_ms = (time.perf_counter() - t0) * 1000
 
     if isinstance(agent, AZAgent):
         info = agent.analyze(board)
+        think_ms = (time.perf_counter() - t0) * 1000
+        if info["visits"] is not None:
+            move = max(range(WIDTH), key=lambda c: info["visits"][c])
+        else:
+            legal = board.legal_moves()
+            move = max(legal, key=lambda c: info["q"][c])
         kind = "az_mcts" if agent.sims > 0 else "az_raw"
         analysis = {"kind": kind, "visits": info["visits"], "q": info["q"], "value": info["value"]}
     elif isinstance(agent, (TDAgent, MinimaxAgent)):
-        legal = set(board.legal_moves())
         raw_scores = agent.move_scores(board)
+        think_ms = (time.perf_counter() - t0) * 1000
+        move = max(raw_scores, key=raw_scores.get)
+        legal = set(board.legal_moves())
         normalized = _normalize_scores(raw_scores)
         q = [normalized.get(col) if col in legal else None for col in range(WIDTH)]
         value = max(normalized.values()) if normalized else None
         analysis = {"kind": "search", "visits": None, "q": q, "value": value}
     else:
+        move = agent.select_move(board)
+        think_ms = (time.perf_counter() - t0) * 1000
         analysis = {"kind": "none", "visits": None, "q": None, "value": None}
 
     return move, think_ms, analysis

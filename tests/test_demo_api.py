@@ -6,6 +6,8 @@ once for the whole module.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -190,6 +192,35 @@ def test_solver_returns_scores(client):
     data = resp.json()
     assert len(data["scores"]) == WIDTH
     assert 3 in data["best"]  # center column is the known winning first move
+
+
+def test_log_game_appends_jsonl_line(client, tmp_path, monkeypatch):
+    from demo import server
+
+    log_dir = tmp_path / "logs"
+    monkeypatch.setattr(server, "LOGS_DIR", log_dir)
+
+    body = {
+        "moves": "3342",
+        "agents": {"p1": "human", "p2": "az_s200"},
+        "result": "p1",
+        "per_move": [{"ply": 1, "agent": None, "move": 3, "analysis": None}],
+    }
+    resp = client.post("/api/log_game", json=body)
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True}
+
+    lines = (log_dir / "games.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["moves"] == "3342"
+    assert record["result"] == "p1"
+    assert "timestamp" in record and record["timestamp"]
+
+    # A second game appends rather than overwriting.
+    client.post("/api/log_game", json={**body, "moves": "334201"})
+    lines = (log_dir / "games.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 2
 
 
 def test_solver_unavailable_returns_503(client, monkeypatch):

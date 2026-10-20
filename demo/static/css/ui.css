@@ -262,6 +262,12 @@ html, body {
   color: var(--text);
 }
 
+.about-note {
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
 .hud {
   position: fixed;
   top: 0;
@@ -359,6 +365,31 @@ html, body {
   width: 50%;
   background: linear-gradient(90deg, #dc2626, #eab308, #22c55e);
   transition: width 0.4s ease;
+}
+
+.win-prob-secondary {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.demo-speed-hud {
+  pointer-events: auto;
+  background: rgba(10, 10, 14, 0.55);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  gap: 10px;
+}
+
+.copy-last-game-btn {
+  display: block;
+  margin: 10px auto 0;
+}
+
+.copy-last-game-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .demo-badge {

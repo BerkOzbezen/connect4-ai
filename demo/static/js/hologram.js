@@ -51,6 +51,7 @@ export class Hologram {
     this._selectedCol = null;
     this._dimmed = false;
     this._pulseClock = new THREE.Clock();
+    this._speedMultiplier = 1;
 
     this._buildBars();
     this._buildRings();
@@ -124,14 +125,32 @@ export class Hologram {
   // -- public API ---------------------------------------------------------
 
   /** Converts an /api/agent_move `analysis` object into 0..1 bar heights
-   * per column, or null for columns with no value (illegal/no data). */
+   * per column, or null for columns with no value (illegal/no data).
+   *
+   * AZ (`visits` present): the TRUE visit share (visits[c] / total visits)
+   * -- labels sum to ~100%. M8.5 fix: this used to normalize by the MAX
+   * visit count instead of the total, which could show e.g. "%100" and
+   * "%88" on two different bars at once (both just close to the best
+   * column, not "88% and 100% of the search").
+   * TD/minimax (`kind: "search"`): each column's own estimated win chance,
+   * `(q+1)/2` -- q is already scaled to [-1,1] by
+   * demo/agents_registry.py's `_normalize_scores` (divides by the
+   * largest-magnitude raw score).
+   * AZ with no search (`kind: "az_raw"`, sims=0): `q` here is the network's
+   * raw masked POLICY probability, not a [-1,1] value-like score -- it's
+   * already a 0..1 preference, so it's used directly (no (q+1)/2, which
+   * would wrongly inflate e.g. a 14% preference into "57%"). */
   static heightsFromAnalysis(analysis) {
     if (!analysis || analysis.kind === "none") return null;
-    if (analysis.visits) {
-      const maxVisits = Math.max(1, ...analysis.visits.filter((v) => v !== null && v !== undefined));
-      return analysis.visits.map((v) => (v === null || v === undefined ? null : v / maxVisits));
+    if (analysis.kind === "az_mcts") {
+      const total = analysis.visits.reduce((s, v) => s + (v || 0), 0);
+      if (total === 0) return analysis.visits.map(() => null);
+      return analysis.visits.map((v) => (v === null || v === undefined ? null : v / total));
     }
-    if (analysis.q) {
+    if (analysis.kind === "az_raw") {
+      return analysis.q.map((v) => (v === null || v === undefined ? null : clamp01(v)));
+    }
+    if (analysis.kind === "search") {
       return analysis.q.map((v) => (v === null || v === undefined ? null : clamp01((v + 1) / 2)));
     }
     return null;
@@ -206,11 +225,17 @@ export class Hologram {
     for (const ring of this.rings) ring.visible = false;
   }
 
+  /** M8.5 demo speed profiles: >1 shortens the bars' grow-in animation
+   * ("Hızlı: ... hologram animasyonu kısa"). */
+  setSpeedMultiplier(multiplier) {
+    this._speedMultiplier = multiplier;
+  }
+
   update(dt) {
     // Per-frame exponential approach towards the target heights -- smooth,
     // self-correcting growth that stays stable even if showThinking() is
     // called again before the previous grow finished.
-    const growRate = 1 - Math.exp(-dt / GROW_DURATION);
+    const growRate = 1 - Math.exp((-dt * this._speedMultiplier) / GROW_DURATION);
     for (let c = 0; c < COLS; c++) {
       this._currentHeights[c] += (this._targetHeights[c] - this._currentHeights[c]) * growRate;
       const bar = this.bars[c];

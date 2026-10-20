@@ -29,8 +29,13 @@ const startDemoBtn = document.getElementById("start-demo-btn");
 const demoBadge = document.getElementById("demo-badge");
 
 const winProbEl = document.getElementById("win-prob");
+const winProbLabelTextEl = document.getElementById("win-prob-label-text");
 const winProbPctEl = document.getElementById("win-prob-pct");
 const winProbFillEl = document.getElementById("win-prob-fill");
+const winProbSecondaryEl = document.getElementById("win-prob-secondary");
+
+const demoSpeedHud = document.getElementById("demo-speed-hud");
+const copyLastGameBtn = document.getElementById("copy-last-game-btn");
 
 const aboutScreen = document.getElementById("about-screen");
 const aboutBtn = document.getElementById("about-btn");
@@ -93,7 +98,7 @@ export function showMenu() {
   hud.classList.add("hidden");
   endBanner.classList.add("hidden");
   winProbEl.classList.add("hidden");
-  demoBadge.classList.add("hidden");
+  hideDemoBadge();
 }
 
 export function setScoreLabels(meLabel, aiLabel) {
@@ -105,7 +110,7 @@ export function showGame(opponentNameTr) {
   menuScreen.classList.add("hidden");
   hud.classList.remove("hidden");
   endBanner.classList.add("hidden");
-  demoBadge.classList.add("hidden");
+  hideDemoBadge();
   setScoreLabels("Sen", "Berk");
   opponentNameEl.textContent = `Rakip: Berk (${opponentNameTr})`;
 }
@@ -114,7 +119,7 @@ export function showDemoGame(redNameTr, yellowNameTr) {
   menuScreen.classList.add("hidden");
   hud.classList.remove("hidden");
   endBanner.classList.add("hidden");
-  demoBadge.classList.remove("hidden");
+  showDemoBadge();
   setScoreLabels("Kırmızı", "Sarı (Berk)");
   opponentNameEl.textContent = `Demo: ${redNameTr} vs ${yellowNameTr}`;
 }
@@ -155,17 +160,26 @@ export function hideSolverHintOption() {
 
 // -- win-probability indicator --------------------------------------------
 
-/** value: Berk's own evaluation in [-1, 1] from the latest analysis(), or
- * null to hide the indicator entirely (agents with no analysis). */
-export function updateWinProb(value) {
-  if (value === null || value === undefined) {
+/** result: null to hide the indicator (no analysis available this turn),
+ * or {label, primaryPct, secondaryPct}. `label` is the full prefix text,
+ * e.g. "Berk'in kazanma tahmini" or "Sarı (AlphaZero-200) kazanma
+ * tahmini" in demo mode -- callers decide this since it depends on game
+ * mode/agent name, not something ui.js knows on its own. */
+export function updateWinProb(result) {
+  if (!result) {
     winProbEl.classList.add("hidden");
     return;
   }
   winProbEl.classList.remove("hidden");
-  const pct = Math.round(((value + 1) / 2) * 100);
-  winProbPctEl.textContent = `%${pct}`;
-  winProbFillEl.style.width = `${pct}%`;
+  winProbLabelTextEl.textContent = result.label;
+  winProbPctEl.textContent = `%${result.primaryPct}`;
+  winProbFillEl.style.width = `${result.primaryPct}%`;
+  if (result.secondaryPct !== null && result.secondaryPct !== undefined) {
+    winProbSecondaryEl.textContent = `Sezgi: %${result.secondaryPct}`;
+    winProbSecondaryEl.classList.remove("hidden");
+  } else {
+    winProbSecondaryEl.classList.add("hidden");
+  }
 }
 
 // -- demo mode --------------------------------------------------------
@@ -197,16 +211,27 @@ export function getDemoSpeed() {
   return document.querySelector('input[name="demo-speed"]:checked').value;
 }
 
+/** Fires whenever ANY "demo-speed" radio changes (menu copy or the live
+ * in-HUD copy -- same `name`, so the browser already keeps their checked
+ * state in sync; this just lets main.js react immediately). */
+export function onDemoSpeedChange(callback) {
+  for (const input of document.querySelectorAll('input[name="demo-speed"]')) {
+    input.addEventListener("change", () => callback(getDemoSpeed()));
+  }
+}
+
 export function onStartDemo(callback) {
   startDemoBtn.addEventListener("click", callback);
 }
 
 export function showDemoBadge() {
   demoBadge.classList.remove("hidden");
+  demoSpeedHud.classList.remove("hidden");
 }
 
 export function hideDemoBadge() {
   demoBadge.classList.add("hidden");
+  demoSpeedHud.classList.add("hidden");
 }
 
 // -- about panel --------------------------------------------------------
@@ -236,4 +261,33 @@ export function hideAbout() {
 
 export function onAboutClose(callback) {
   aboutCloseBtn.addEventListener("click", callback);
+}
+
+// -- last-game-moves copy button ------------------------------------------
+
+let lastGameMoves = null;
+
+/** Called once a game finishes; enables the menu's copy button. */
+export function setLastGameMoves(moves) {
+  lastGameMoves = moves;
+  copyLastGameBtn.disabled = !moves;
+}
+
+/** Self-contained: copies demo/server.py's `moves` string for the most
+ * recently finished game to the clipboard. No game-state knowledge needed
+ * from main.js beyond calling setLastGameMoves() when a game ends. */
+export function wireCopyLastGameButton() {
+  copyLastGameBtn.addEventListener("click", async () => {
+    if (!lastGameMoves) return;
+    try {
+      await navigator.clipboard.writeText(lastGameMoves);
+      const original = copyLastGameBtn.textContent;
+      copyLastGameBtn.textContent = "Kopyalandı!";
+      setTimeout(() => {
+        copyLastGameBtn.textContent = original;
+      }, 1500);
+    } catch (err) {
+      // Clipboard permission denied/unavailable -- not worth a hard error.
+    }
+  });
 }
