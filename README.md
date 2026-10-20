@@ -12,6 +12,15 @@ pip install torch --index-url https://download.pytorch.org/whl/cu130
 pip install -r requirements.txt
 ```
 
+## Testler
+
+```powershell
+pytest -q
+```
+
+(`pytest.ini`'deki `pythonpath = .` sayesinde proje kökünden düz `pytest -q` çalışır; `python -m
+pytest` kullanmaya gerek yok.)
+
 ## Solver (third_party/connect4)
 
 `third_party/connect4`, Pascal Pons'un [Connect 4 Game Solver](https://github.com/PascalPons/connect4)

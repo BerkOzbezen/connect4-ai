@@ -13,6 +13,7 @@ import { Character } from "./character.js";
 import { Hologram } from "./hologram.js";
 import { computeWinPct, lockResultPct } from "./winprob.js";
 import { getAgents, getState, getAgentMove, getSolverHint, logGame } from "./api.js";
+import { getClientId } from "./clientId.js";
 import * as ui from "./ui.js";
 
 const AI_THINK_MIN_MS = 700;
@@ -34,7 +35,7 @@ const DEBUG = new URLSearchParams(window.location.search).get("debug") === "1";
 const SPEED_PROFILES = {
   slow: { minThinkMs: 1500, interMoveWaitMs: 1500, ghostAimMs: 400, reactionMs: THREAT_REACTION_MS, animMultiplier: 1 },
   normal: { minThinkMs: 700, interMoveWaitMs: 600, ghostAimMs: 200, reactionMs: THREAT_REACTION_MS, animMultiplier: 1 },
-  fast: { minThinkMs: 0, interMoveWaitMs: 100, ghostAimMs: 0, reactionMs: 150, animMultiplier: 2 },
+  fast: { minThinkMs: 0, interMoveWaitMs: 80, ghostAimMs: 0, reactionMs: 80, animMultiplier: 2 },
 };
 
 const canvas = document.getElementById("scene-canvas");
@@ -112,6 +113,41 @@ const game = {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** M8.6: a per-move millisecond timeline (think / reach-or-aim / fall /
+ * state fetch / reaction / inter-move wait), exposed via
+ * window.__debug.lastMoveTiming for the speed-profile investigation --
+ * `new MoveTimer().mark("think", ms).mark("fall", ms)...finish()` records
+ * each named phase's own duration plus the total. Inert cost when DEBUG is
+ * off (a plain array push). */
+class MoveTimer {
+  constructor() {
+    this.phases = [];
+    this.infoPhases = [];
+  }
+  mark(label, ms) {
+    this.phases.push({ label, ms: Math.round(ms) });
+    return this;
+  }
+  /** Informational only -- NOT summed into totalMs (e.g. the agent's raw
+   * compute time, which the overlap optimization hides behind other real
+   * wall-clock phases rather than adding to them). */
+  info(label, ms) {
+    this.infoPhases.push({ label, ms: Math.round(ms) });
+    return this;
+  }
+  finish() {
+    const total = this.phases.reduce((s, p) => s + p.ms, 0);
+    const record = { phases: this.phases, info: this.infoPhases, totalMs: total };
+    if (DEBUG) {
+      window.__debug.lastMoveTiming = record;
+      const phaseStr = this.phases.map((p) => `${p.label}=${p.ms}ms`).join(" ");
+      const infoStr = this.infoPhases.map((p) => `${p.label}=${p.ms}ms`).join(" ");
+      console.log(`[timing] ${phaseStr} total=${total}ms  (bilgi: ${infoStr})`);
+    }
+    return record;
+  }
 }
 
 function speedProfile() {
@@ -284,7 +320,13 @@ function logMove(col, agentId, analysis) {
  * never interrupt the game itself. */
 function finalizeGameLog(resultStr) {
   if (!game.gameLog) return;
-  const record = { moves: game.moves, agents: game.gameLog.agents, result: resultStr, per_move: game.gameLog.per_move };
+  const record = {
+    moves: game.moves,
+    agents: game.gameLog.agents,
+    result: resultStr,
+    per_move: game.gameLog.per_move,
+    client_id: getClientId(),
+  };
   logGame(record).catch(() => {});
   ui.setLastGameMoves(game.moves);
   game.gameLog = null;
@@ -472,15 +514,20 @@ async function computeDemoMove(player) {
 /** reach/ghost + physics drop for one move. Does NOT touch game.moves/
  * game.colHeights (the caller already updated those synchronously as soon
  * as the move was known, specifically so the NEXT move's compute can be
- * kicked off without waiting for this animation). */
+ * kicked off without waiting for this animation). Returns {reachOrAimMs,
+ * fallMs} for the M8.6 timing breakdown. */
 async function animateDemoDrop(col, row, role) {
+  const t0 = performance.now();
   if (role === "human") {
     await sleep(speedProfile().ghostAimMs);
     boardView.setGhostColumn(null);
   } else {
     await character.reachAndRelease(col);
   }
+  const t1 = performance.now();
   await boardView.dropPiece(col, row, role);
+  const t2 = performance.now();
+  return { reachOrAimMs: t1 - t0, fallMs: t2 - t1 };
 }
 
 /** M8.5: the demo-mode turn loop. Unlike runAgentTurn()/playColumn(), this
@@ -496,10 +543,18 @@ async function runDemoLoop(firstPlayer) {
   let pending = computeDemoMove(player);
 
   while (game.mode === "demo") {
+    const timer = new MoveTimer();
     const profile = speedProfile();
+    const tWaitStart = performance.now();
     const result = await pending;
+    // Real wall-clock cost of "thinking" THIS iteration -- near-zero when
+    // the overlap optimization actually hid it behind the previous move's
+    // animation; `result.elapsed` (logged separately, not summed into the
+    // total below) is the agent's raw compute time regardless of overlap.
+    const waitedForPending = performance.now() - tWaitStart;
     if (game.phase === "menu" || !result) return; // stopped, or a stale/terminal speculative request
     const { isBerk, resp, elapsed } = result;
+    timer.mark("bekleme(think)", waitedForPending).info("agent_compute_ms", elapsed);
 
     applyAnalysisUi(resp);
     if (isBerk) {
@@ -509,7 +564,9 @@ async function runDemoLoop(firstPlayer) {
     }
 
     const remaining = profile.minThinkMs - elapsed;
+    const tMinThink = performance.now();
     if (remaining > 0) await sleep(remaining);
+    timer.mark("min_think_pad", performance.now() - tMinThink);
     if (game.phase === "menu") return;
     ui.setStatus("");
 
@@ -533,13 +590,17 @@ async function runDemoLoop(firstPlayer) {
     // already finished"), and even though computeDemoMove() catches the
     // rejection, the browser still logs the failed fetch itself as a
     // console error -- not worth it for the one move per game it'd save.
+    const tState = performance.now();
     const state = await getState(game.moves);
+    timer.mark("getState", performance.now() - tState);
     game.legalCols = state.legal;
     const prevThreats = game.lastThreats;
     game.lastThreats = state.threats;
 
     if (state.result !== null) {
-      await animateDemoDrop(col, row, role);
+      const anim = await animateDemoDrop(col, row, role);
+      timer.mark("reach_or_aim", anim.reachOrAimMs).mark("fall", anim.fallMs);
+      timer.finish();
       endGame(state);
       return;
     }
@@ -547,12 +608,18 @@ async function runDemoLoop(firstPlayer) {
     // The core M8.5 optimization: this call needs only `game.moves`
     // (already updated above), not the animation below to have finished.
     pending = computeDemoMove(nextPlayer);
-    await animateDemoDrop(col, row, role);
+    const anim = await animateDemoDrop(col, row, role);
+    timer.mark("reach_or_aim", anim.reachOrAimMs).mark("fall", anim.fallMs);
 
+    const tReact = performance.now();
     await reactToThreats(player, prevThreats, state.threats, profile.reactionMs);
+    timer.mark("reaction", performance.now() - tReact);
     if (game.phase === "menu") return;
 
+    const tWait = performance.now();
     await sleep(profile.interMoveWaitMs);
+    timer.mark("inter_move_wait", performance.now() - tWait);
+    timer.finish();
     if (game.phase === "menu") return;
     player = nextPlayer;
   }

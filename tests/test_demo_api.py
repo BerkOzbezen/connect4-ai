@@ -7,6 +7,7 @@ once for the whole module.
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -221,6 +222,108 @@ def test_log_game_appends_jsonl_line(client, tmp_path, monkeypatch):
     client.post("/api/log_game", json={**body, "moves": "334201"})
     lines = (log_dir / "games.jsonl").read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 2
+
+
+def test_log_game_stores_anonymous_client_id_without_personal_data(client, tmp_path, monkeypatch):
+    """M8.6: client_id is an opaque, browser-generated token (see
+    demo/static/js/clientId.js) -- it round-trips into games.jsonl, is
+    optional (older/no-js clients omit it), and the server never attaches
+    anything else identifying (no IP, no headers) to the record."""
+    from demo import server
+
+    log_dir = tmp_path / "logs"
+    monkeypatch.setattr(server, "LOGS_DIR", log_dir)
+
+    body = {
+        "moves": "3342",
+        "agents": {"p1": "human", "p2": "az_s200"},
+        "result": "p1",
+        "per_move": [],
+        "client_id": "11111111-1111-1111-1111-111111111111",
+    }
+    resp = client.post("/api/log_game", json=body)
+    assert resp.status_code == 200
+
+    record = json.loads((log_dir / "games.jsonl").read_text(encoding="utf-8").strip())
+    assert record["client_id"] == "11111111-1111-1111-1111-111111111111"
+    assert "ip" not in record and "remote_addr" not in record
+
+    # Omitting it entirely (e.g. localStorage unavailable) is fine too.
+    client.post("/api/log_game", json={**body, "moves": "334201", "client_id": None})
+    lines = (log_dir / "games.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert json.loads(lines[1])["client_id"] is None
+
+
+def test_concurrent_agent_move_requests_no_race(client):
+    """M8.6: once the demo is shared over a tunnel, several players could
+    hit the same agent at the same instant. Fire 5 simultaneous requests at
+    az_s200 (the agent with real shared mutable state -- an MCTS run on a
+    cached, GPU-backed network) on a board with one unambiguous best move
+    (an immediate win), so a correct answer is unique and a torn/interleaved
+    read of another thread's in-progress search would show up as a wrong or
+    inconsistent move. The per-agent threading.Lock added in
+    agents_registry.select_move_with_analysis should serialize these."""
+    moves = "061626"  # see test_agent_move_finds_immediate_win: col 3 wins now
+    agent_id = "az_s200"
+    board = Board.from_moves(moves)
+    assert board.is_winning_move(3)
+
+    results: list = []
+    errors: list = []
+
+    def worker():
+        try:
+            results.append(client.post("/api/agent_move", json={"moves": moves, "agent": agent_id}))
+        except Exception as exc:  # pragma: no cover - surfaced via errors
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    assert not errors, errors
+    assert len(results) == 5
+    for resp in results:
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["move"] == 3
+        assert len(data["analysis"]["q"]) == WIDTH
+
+
+def test_concurrent_solver_requests_no_race(client):
+    """Same scenario for the solver: 5 parallel /api/solver calls must not
+    interleave on the single c4solver.exe subprocess's stdin/stdout pipe
+    (which would otherwise corrupt or mismatch request/response pairs)."""
+    moves = "3342"
+    results: list = []
+    errors: list = []
+
+    def worker():
+        try:
+            results.append(client.post("/api/solver", json={"moves": moves}))
+        except Exception as exc:  # pragma: no cover - surfaced via errors
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    assert not errors, errors
+    assert len(results) == 5
+    if any(r.status_code == 503 for r in results):
+        pytest.skip("solver executable not available in this environment")
+    first = None
+    for resp in results:
+        assert resp.status_code == 200
+        data = resp.json()
+        if first is None:
+            first = data
+        else:
+            assert data == first  # identical board -> byte-identical scores every time
 
 
 def test_solver_unavailable_returns_503(client, monkeypatch):

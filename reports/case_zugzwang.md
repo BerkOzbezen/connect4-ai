@@ -42,3 +42,34 @@ Bu, M8.5'teki kazanma-tahmini düzeltmesinin tam gerekçesidir: gösterge artık
 ## Hata analizinde kullanım notu
 
 Bu vaka, projenin hata-analizi bölümünde "öğrenilmiş değerlendirme fonksiyonlarının kalibrasyon sınırları" örneği olarak kullanılabilir: arama (MCTS/minimax/TD'nin kendi sabit-derinlik aramasıyla) olmadan tek başına bir değer ağının ürettiği güven, özellikle yoğun/geç-oyun pozisyonlarında ciddi şekilde yanıltıcı olabilir.
+
+## M8.6: `runs/m8/win_estimate.csv` üzerinde özet istatistikler
+
+**Kaynak:** aynı dosya, `scripts/analyze_win_estimate.py --seed 0`'ın ürettiği 5 oyun / 69 sarı (`az_s200`) pozisyonu.
+
+- **Toplam sarı pozisyon sayısı: 69.**
+- **Önemli metodolojik not:** `solver_outcome_for_yellow` bu 69 satırın **hepsinde −1** (sabit) -- bu analiz script'i özellikle sarının kaybettiği oyunlardan örnek topluyor (yukarıdaki zugzwang vakasını göstermek için tasarlandı), dengeli/rastgele bir örneklem değil. Bu nedenle `raw_value`/`search_value` ile `solver_outcome_for_yellow` arasında klasik bir Pearson/Spearman korelasyonu **tanımsızdır** (sabit bir değişkenin varyansı sıfır olduğu için payda sıfıra bölünür). Bunun yerine, aynı soruyu yanıtlayan daha anlamlı bir metrik kullanıldı: **değerin yanlış yönde (pozitif, yani "avantajlıyım" derken) olduğu oranı**, oyun aşamasına göre.
+
+### "Ham value > 0.8 VE teorik olarak kayıp" oranı (aşamaya göre)
+
+Hamle sayısı = `moves_so_far` dizisinin uzunluğu (oynanan taş sayısı). Açılış: 0-10, orta oyun: 11-25, oyun sonu: 26+.
+
+| Aşama | n (pozisyon) | raw_value > 0.8 | ...VE teorik kayıp | % (aşama içinde) |
+|---|---|---|---|---|
+| Açılış (0-10) | 25 | 0 | 0 | %0,0 |
+| Orta oyun (11-25) | 38 | 30 | 30 | %78,9 |
+| Oyun sonu (26+) | 6 | 6 | 6 | %100,0 |
+| **Tümü** | **69** | **36** | **36** | **%52,2** |
+
+(Bu örneklemde `raw_value > 0.8` olan HER pozisyon aynı zamanda teorik bir kayıp -- yani ağın "yüksek güven" bölgesi tamamen bu kayıp-pozisyon örneklemiyle örtüşüyor; beklenen bir sonuç, çünkü veri seti zaten "sarı kaybetti" oyunlarından seçildi.)
+
+### Ham değer vs arama değeri: yanlış-yönde-güven oranı (gerçek sonuç her satırda kayıp)
+
+| Aşama | n | ortalama `raw_value` | `raw_value` > 0 (yanlış güven) | ortalama `search_value` | `search_value` > 0 (yanlış güven) |
+|---|---|---|---|---|---|
+| Açılış (0-10) | 25 | −0,812 | %0,0 (0/25) | −0,691 | %20,0 (5/25) |
+| Orta oyun (11-25) | 38 | +0,833 | %94,7 (36/38) | −0,011 | %55,3 (21/38) |
+| Oyun sonu (26+) | 6 | +0,927 | %100,0 (6/6) | −0,743 | %0,0 (0/6) |
+| **Tümü** | **69** | **+0,245** | **%60,9 (42/69)** | **−0,321** | **%37,7 (26/69)** |
+
+**Yorum:** Açılışta hem ham değer hem arama doğru şekilde pesimist (sarı henüz kayba o kadar yakın değil ya da ağ henüz kafası karışmamış). Orta oyunda ham değer neredeyse her zaman (**%94,7**) yanlışlıkla "avantajlıyım" diyor -- ana metinde anlatılan zugzwang körlüğü tek bir vaka değil, sistemik bir orta-oyun deseni. Arama bunu **%55,3**'e düşürüyor (hâlâ sık ama yarıya yakın iyileşme). Oyun sonuna gelindiğinde ilginç bir ayrışma var: ham değer **tamamen** (6/6) yanlış kalıyor (ağ hâlâ "kazanıyorum" sanıyor) ama arama **tamamen** (0/6) doğru hâle geliyor -- 200 simülasyonluk MCTS, ufku tahtanın sonuna yetecek kadar derinleştiğinde zorunlu kaybı güvenilir şekilde görüyor.

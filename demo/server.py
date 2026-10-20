@@ -27,7 +27,7 @@ from demo import agents_registry  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-app = FastAPI(title="Connect Four Demo")
+app = FastAPI(title="Connect Four Demo", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 class StateRequest(BaseModel):
@@ -56,6 +56,10 @@ class GameLogRequest(BaseModel):
     result: str
     timestamp: Optional[str] = None
     per_move: list[MoveLogEntry] = []
+    # M8.6: anonymous, browser-generated id (see demo/static/js/clientId.js)
+    # so games.jsonl can group a player's games across one session without
+    # storing IP addresses or any other personal data.
+    client_id: Optional[str] = None
 
 
 def _parse_moves(moves: str) -> Board:
@@ -162,16 +166,13 @@ def api_solver(req: SolverRequest):
         board = _parse_moves(req.moves)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    try:
-        solver = agents_registry.get_solver()
-    except SolverError:
-        raise HTTPException(status_code=503, detail="solver not available")
-
     if board.is_terminal():
         return {"scores": [None] * WIDTH, "best": []}
-    scores = solver.analyze(board)
-    best = solver.best_moves(board)
-    return {"scores": [scores[col] for col in range(WIDTH)], "best": best}
+    try:
+        scores, best = agents_registry.solver_analysis(board)
+    except SolverError:
+        raise HTTPException(status_code=503, detail="solver not available")
+    return {"scores": scores, "best": best}
 
 
 LOGS_DIR = Path(__file__).resolve().parent / "logs"

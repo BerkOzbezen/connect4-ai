@@ -11,6 +11,7 @@ of the server process's lifetime.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -160,6 +161,16 @@ _CATALOGUE: dict[str, dict] = {
 _cache: dict[str, Agent] = {}
 _load_times_ms: dict[str, float] = {}
 
+# M8.6: with the demo shared over a tunnel, 3-5 players can hit the same
+# agent (or the single solver subprocess) at once. One lock per agent id
+# (created upfront, since _CATALOGUE is static -- no race on lock creation
+# itself) serializes concurrent use of that agent's internal state (an
+# AZAgent's MCTS run, a lazily-built checkpoint) without blocking players
+# using a *different* agent. The solver gets its own lock since it's a
+# single persistent subprocess shared by every caller regardless of agent.
+_locks: dict[str, threading.Lock] = {agent_id: threading.Lock() for agent_id in _CATALOGUE}
+_solver_lock = threading.Lock()
+
 
 def list_agents() -> list[dict]:
     """[{id, name_tr, description_tr, stars, kind}] for GET /api/agents."""
@@ -227,32 +238,33 @@ def select_move_with_analysis(agent_id: str, board: Board) -> tuple[int, float, 
     search exactly once and derives the selected move from that single
     result instead.
     """
-    agent = get_agent(agent_id)
-    t0 = time.perf_counter()
+    with _locks[agent_id]:
+        agent = get_agent(agent_id)
+        t0 = time.perf_counter()
 
-    if isinstance(agent, AZAgent):
-        info = agent.analyze(board)
-        think_ms = (time.perf_counter() - t0) * 1000
-        if info["visits"] is not None:
-            move = max(range(WIDTH), key=lambda c: info["visits"][c])
+        if isinstance(agent, AZAgent):
+            info = agent.analyze(board)
+            think_ms = (time.perf_counter() - t0) * 1000
+            if info["visits"] is not None:
+                move = max(range(WIDTH), key=lambda c: info["visits"][c])
+            else:
+                legal = board.legal_moves()
+                move = max(legal, key=lambda c: info["q"][c])
+            kind = "az_mcts" if agent.sims > 0 else "az_raw"
+            analysis = {"kind": kind, "visits": info["visits"], "q": info["q"], "value": info["value"]}
+        elif isinstance(agent, (TDAgent, MinimaxAgent)):
+            raw_scores = agent.move_scores(board)
+            think_ms = (time.perf_counter() - t0) * 1000
+            move = max(raw_scores, key=raw_scores.get)
+            legal = set(board.legal_moves())
+            normalized = _normalize_scores(raw_scores)
+            q = [normalized.get(col) if col in legal else None for col in range(WIDTH)]
+            value = max(normalized.values()) if normalized else None
+            analysis = {"kind": "search", "visits": None, "q": q, "value": value}
         else:
-            legal = board.legal_moves()
-            move = max(legal, key=lambda c: info["q"][c])
-        kind = "az_mcts" if agent.sims > 0 else "az_raw"
-        analysis = {"kind": kind, "visits": info["visits"], "q": info["q"], "value": info["value"]}
-    elif isinstance(agent, (TDAgent, MinimaxAgent)):
-        raw_scores = agent.move_scores(board)
-        think_ms = (time.perf_counter() - t0) * 1000
-        move = max(raw_scores, key=raw_scores.get)
-        legal = set(board.legal_moves())
-        normalized = _normalize_scores(raw_scores)
-        q = [normalized.get(col) if col in legal else None for col in range(WIDTH)]
-        value = max(normalized.values()) if normalized else None
-        analysis = {"kind": "search", "visits": None, "q": q, "value": value}
-    else:
-        move = agent.select_move(board)
-        think_ms = (time.perf_counter() - t0) * 1000
-        analysis = {"kind": "none", "visits": None, "q": None, "value": None}
+            move = agent.select_move(board)
+            think_ms = (time.perf_counter() - t0) * 1000
+            analysis = {"kind": "none", "visits": None, "q": None, "value": None}
 
     return move, think_ms, analysis
 
@@ -282,3 +294,14 @@ def get_solver() -> Solver:
             raise
         _solver = solver
     return _solver
+
+
+def solver_analysis(board: Board) -> tuple[list[Optional[int]], list[int]]:
+    """(scores, best_moves) for ``board``, serialized through
+    ``_solver_lock`` so two concurrent players can't interleave writes/reads
+    on the single solver subprocess's stdin/stdout pipe."""
+    with _solver_lock:
+        solver = get_solver()
+        scores = solver.analyze(board)
+        best = solver.best_moves(board)
+        return [scores[col] for col in range(WIDTH)], best
