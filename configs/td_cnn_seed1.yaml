@@ -1,0 +1,21 @@
+arch: cnn
+
+lr: 0.001
+batch_size: 256
+parallel_games: 256
+lambda: 0.7
+
+exploration:
+  type: epsilon_greedy
+  epsilon_start: 0.2
+  epsilon_end: 0.05
+
+total_games: 300000
+eval_every: 5000
+buffer_size: 200000
+updates_per_iter: 32
+opening_max_moves: 4
+seed: 1
+
+testset_path: data/testset_v1.jsonl
+eval_subset_size: 1000

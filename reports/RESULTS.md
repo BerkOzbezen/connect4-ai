@@ -236,11 +236,32 @@ kullanmıyor.
    merkez tercihini net bir şekilde öğrenememiş. Ham değerler
    `reports/tables/td_linear_weights.csv`'de."
 
+### Seed sağlamlığı: TD-CNN seed 0 vs seed 1 (`runs/td_cnn_seed1/eval_final_d{1,3}.txt`)
+
+TD-CNN, aynı config ile (`configs/td_cnn_seed1.yaml`, sadece `seed: 1`) 300 bin oyun
+yeniden eğitildi ve final kümede (n=4000) `eval_checkpoint.py` ile değerlendirildi.
+
+| ajan | seed | omr_weak_nontrivial | omr_strong_nontrivial | vs_solver (1. oyuncu, G/B/M) |
+|---|---|---|---|---|
+| td_cnn_d1 | 0 | 0.897 | 0.814 | 12/11/27 (n=50) |
+| td_cnn_d1 | 1 | 0.891 | 0.816 | 5/0/15 (n=20) |
+| td_cnn_d3 | 0 | 0.914 | 0.802 | 17/7/26 (n=50) |
+| td_cnn_d3 | 1 | 0.914 | 0.802 | 4/3/13 (n=20) |
+
+- OMR farkları en fazla 0.6 puan: TD-CNN sonucu seed'e karşı sağlam. "TD-d1 > minimax6
+  (0.863)" ve "AZ-200 (0.932) > TD-d3" sıralamaları iki seed'de de korunuyor.
+- Arama (d3) seed 1'de de kayıp hatalarını azaltıyor: win_to_loss 117 -> 67.
+- vs_solver n=20 ile küçük; kazanma oranları (d1 %25, d3 %20) seed 0 ile güven
+  aralıkları içinde uyumlu.
+- 2. oyuncu olarak solver'a karşı 0/0/20 (her iki derinlik): mükemmel oynayan 1. oyuncu
+  oyunu her zaman kazandığı için beklenen sonuç.
+- AZ için ikinci seed koşulmadı (eğitim maliyeti yüksek); AZ sonuçları hâlâ tek seed.
+
 ## 4. Bilinen sınırlamalar
 
-- **Tek seed**: her eğitim run'ı seed=0 ile, tek koşu. Eğitim
-  rastgeleliğinin (self-play, ağ başlatma) sonuçlara etkisi ölçülmedi --
-  raporlanan OMR/Elo farkları tek-seed gürültüsünü içerebilir.
+- **Tek seed (kısmen giderildi)**: TD-CNN ikinci bir seed ile tekrarlandı ve OMR
+  farkı en fazla 0.6 puan çıktı (bkz. "Seed sağlamlığı"). AZ, TD-lineer ve Elo
+  turnuvası hâlâ tek seed'e (seed=0) dayanıyor.
 - **GPU paylaşımı nedeniyle bazı AZ süre kayıtlarının şişmesi**:
   `exp_final_tournament.py`'nin decision_log.txt'deki ms/hamle ölçümleri
   (ör. az_s200 795 ms/hamle orada) az_run2_long eğitimiyle GPU
