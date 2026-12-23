@@ -33,7 +33,9 @@ function computeFraming(camera) {
   const hPad = BOARD_HALF_H * PADDING;
   const wPad = BOARD_HALF_W * PADDING;
   const distForHeight = hPad / (FILL_FRACTION * Math.tan(halfFovV));
-  const distForWidth = wPad / (FILL_FRACTION * Math.tan(halfFovH));
+  // Portrait phones: let the board fill most of the width so columns stay tappable.
+  const fillW = camera.aspect < 1 ? 0.84 : FILL_FRACTION;
+  const distForWidth = wPad / (fillW * Math.tan(halfFovH));
   const dist = Math.max(distForHeight, distForWidth);
 
   const thetaBoardV = Math.atan(hPad / dist);

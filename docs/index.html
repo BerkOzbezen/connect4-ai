@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Makineye Karşı Connect Four</title>
+  <link
+    rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232563eb'/%3E%3Ccircle cx='12' cy='16' r='7' fill='%23d62828'/%3E%3Ccircle cx='22' cy='16' r='7' fill='%23f6c90e'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="css/ui.css" />
+  <link rel="stylesheet" href="css/web.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="scene-canvas"></canvas>
+  <div id="vignette" aria-hidden="true"></div>
+
+  <!-- Başlangıç menüsü -->
+  <div id="menu-screen" class="overlay">
+    <div class="panel menu-panel">
+      <div class="menu-title-row">
+        <h1>Makineye Karşı Connect Four</h1>
+        <button id="about-btn" class="link-btn">Hakkında</button>
+      </div>
+      <p class="subtitle">Sıfırdan kendi kendine öğrenen bir yapay zekaya karşı oynayın.</p>
+
+      <h2>Rakip seçin</h2>
+      <div id="agent-cards" class="agent-cards"></div>
+
+      <h2>Kim başlasın?</h2>
+      <div class="radio-row" id="starter-row">
+        <label><input type="radio" name="starter" value="me" checked /> Ben</label>
+        <label><input type="radio" name="starter" value="ai" /> Yapay zeka</label>
+        <label><input type="radio" name="starter" value="random" /> Rastgele</label>
+      </div>
+
+      <div class="toggle-row">
+        <label><input type="checkbox" id="toggle-hologram" checked /> Düşünceyi göster</label>
+        <label id="solver-hint-row"><input type="checkbox" id="toggle-solver-hint" /> Solver ipucu <small>(ilk açılışta 26 MB indirir)</small></label>
+      </div>
+
+      <button id="start-game-btn" class="primary-btn">Oyuna başla</button>
+
+      <h2>Demo modu</h2>
+      <p class="subtitle small">Yapay zeka yapay zekaya karşı -- izleyin, oynamayın.</p>
+      <div class="demo-agent-row">
+        <label>Kırmızı taraf
+          <select id="demo-red-agent"></select>
+        </label>
+        <label>Sarı taraf (Berk)
+          <select id="demo-yellow-agent"></select>
+        </label>
+      </div>
+      <div class="radio-row" id="demo-speed-row">
+        <label><input type="radio" name="demo-speed" value="slow" /> Yavaş</label>
+        <label><input type="radio" name="demo-speed" value="normal" checked /> Normal</label>
+        <label><input type="radio" name="demo-speed" value="fast" /> Hızlı</label>
+      </div>
+      <button id="start-demo-btn" class="secondary-btn">Demoyu başlat</button>
+
+      <button id="copy-last-game-btn" class="link-btn copy-last-game-btn" disabled>Son oyunun hamlelerini kopyala</button>
+    </div>
+  </div>
+
+  <!-- Hakkında paneli -->
+  <div id="about-screen" class="overlay hidden">
+    <div class="panel about-panel">
+      <h1>Proje hakkında</h1>
+      <p>
+        Bu proje, DEÜ BİL 4112 Yapay Zeka dersi kapsamında geliştirildi: Connect Four'u (7x6) hiç
+        insan verisi kullanmadan, sıfırdan self-play ile öğrenen ajanlar üretmeyi hedefler.
+        Burada oynadığınız "Berk", TD öğrenme ve AlphaZero-lite (MCTS + ağ) ile eğitilmiş gerçek
+        ajanlardan biridir -- hiçbiri önceden elle yazılmış bir strateji bilmiyordu, hepsini
+        kendi kendine oynayarak öğrendi.
+      </p>
+      <h2>Ana sonuç</h2>
+      <p>
+        En güçlü ajanımız (AlphaZero-200), oyunu tamamen çözen Pascal Pons solver'ına karşı 1.
+        oyuncu olarak oynadığı 50 oyunun tamamını kazandı (50 galibiyet / 0 beraberlik / 0
+        mağlubiyet) ve triviyal olmayan test pozisyonlarında %93.2 optimal hamle oranına ulaştı.
+      </p>
+      <h2>Ajan türleri</h2>
+      <ul id="about-agent-list" class="about-agent-list"></ul>
+      <p class="about-note">
+        Hologram çubukları: AlphaZero ajanlarında her sütunun gerçek MCTS ziyaret payını (arama
+        bütçesinin o sütuna ne kadarının ayrıldığını) gösterir; TD/minimax ajanlarında ise o
+        sütunun kendi değerlendirme fonksiyonuna göre tahmini kazanma şansını (%50 = eşit) gösterir.
+      </p>
+      <p class="about-note">
+        Bu sürüm tamamen tarayıcınızda çalışır, sunucu yoktur ve oyun kaydı tutulmaz. Solver ipucu,
+        Pascal Pons'un <a href="https://github.com/PascalPons/connect4">connect4</a> çözücüsünü
+        kullanır (AGPL v3). Kaynak kod:
+        <a href="https://github.com/BerkOzbezen/connect4-ai">github.com/BerkOzbezen/connect4-ai</a>
+      </p>
+      <button id="about-close-btn" class="primary-btn">Kapat</button>
+    </div>
+  </div>
+
+  <!-- Oyun içi üst bar -->
+  <div id="game-hud" class="hud hidden">
+    <div class="score"><span id="score-me-label">Sen</span> <span id="score-me">0</span> — <span id="score-ai-label">Berk</span> <span id="score-ai">0</span> — Berabere <span id="score-draw">0</span></div>
+    <div class="opponent-name" id="opponent-name"></div>
+    <div class="status" id="status-line"></div>
+    <div class="hud-buttons">
+      <button id="new-game-btn">Yeni oyun</button>
+      <button id="menu-btn">Menü</button>
+    </div>
+  </div>
+
+  <!-- Üst-orta yığın: demo rozeti + kazanma tahmini göstergesi (ikisi de
+       boyu değişken olabileceğinden, çakışmayı önlemek için ortak bir
+       flex sütununda, sabit piksel ofsetleri yerine doğal akışla) -->
+  <div id="top-center-stack">
+    <div id="demo-badge" class="demo-badge hidden">DEMO MODU -- durdurmak için bir tuşa basın</div>
+    <div id="demo-speed-hud" class="radio-row demo-speed-hud hidden">
+      <label><input type="radio" name="demo-speed" value="slow" /> Yavaş</label>
+      <label><input type="radio" name="demo-speed" value="normal" /> Normal</label>
+      <label><input type="radio" name="demo-speed" value="fast" /> Hızlı</label>
+    </div>
+    <div id="win-prob" class="win-prob hidden">
+      <span class="win-prob-label"><span id="win-prob-label-text">Berk'in kazanma tahmini</span>: <span id="win-prob-pct">—</span></span>
+      <div class="win-prob-bar"><div class="win-prob-fill" id="win-prob-fill"></div></div>
+      <span class="win-prob-secondary hidden" id="win-prob-secondary">Sezgi: —</span>
+    </div>
+  </div>
+
+  <!-- Bitiş bandı -->
+  <div id="end-banner" class="end-banner hidden">
+    <div class="end-message" id="end-message"></div>
+    <button id="retry-btn" class="primary-btn">Tekrar</button>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

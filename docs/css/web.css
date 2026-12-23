@@ -1,0 +1,14 @@
+.about-note a { color: var(--accent-hover); }
+.toggle-row { flex-wrap: wrap; }
+.toggle-row small { color: var(--muted); }
+@media (max-width: 720px) {
+  .panel { padding: 18px 16px; width: 94%; }
+  .menu-panel h1 { font-size: 1.25rem; }
+  .agent-cards { grid-template-columns: repeat(2, 1fr); }
+  .hud { grid-template-columns: 1fr auto; gap: 4px 12px; padding: 8px 12px; font-size: 0.85rem; }
+  .hud .opponent-name { grid-row: 2; grid-column: 1; }
+  .hud .status { grid-row: 3; grid-column: 1 / -1; }
+  .hud-buttons { grid-row: 1 / span 2; grid-column: 2; }
+  #top-center-stack { top: 64px; }
+  .win-prob { background: rgba(10, 10, 14, 0.6); border-radius: 8px; padding: 5px 12px; }
+}
